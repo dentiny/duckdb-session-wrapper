@@ -59,7 +59,6 @@ impl ManagedConnection {
         let default_cache_dir = prepared.spill_root.join("http-cache");
 
         apply_common_setup(&connection, options, &default_cache_dir)?;
-        apply_init_sql(&connection, options)?;
         let attached_aliases = apply_attachments(&connection, options)?;
 
         Ok(Self {
@@ -82,7 +81,6 @@ impl ManagedConnection {
         let default_cache_dir = prepared.spill_root.join("http-cache");
 
         apply_common_setup(&connection, options, &default_cache_dir)?;
-        apply_init_sql(&connection, options)?;
         let attached_aliases = apply_attachments(&connection, options)?;
 
         Ok(Self {
@@ -114,7 +112,6 @@ impl ManagedConnection {
         let default_cache_dir = prepared.spill_root.join("http-cache");
 
         apply_common_setup(&connection, &opts, &default_cache_dir)?;
-        apply_init_sql(&connection, &opts)?;
         let attached_aliases = apply_attachments(&connection, &opts)?;
 
         Ok(Self {
@@ -317,11 +314,14 @@ fn apply_common_setup(
     default_cache_dir: &Path,
 ) -> Result<()> {
     apply_session_options(conn, options)?;
-    if let Some(policy) = &options.cache_policy {
-        configure_cache_httpfs(conn, policy, default_cache_dir)?;
-    }
+    // Run init_sql before installing extensions, configuring cache_httpfs, or
+    // creating secrets so caller-configured network/repository settings take effect first.
+    apply_init_sql(conn, options)?;
     for spec in &options.extensions {
         load_extension(conn, spec)?;
+    }
+    if let Some(policy) = &options.cache_policy {
+        configure_cache_httpfs(conn, policy, default_cache_dir)?;
     }
     for secret in &options.object_store_secrets {
         secret.apply(conn)?;

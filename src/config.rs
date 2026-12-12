@@ -65,7 +65,8 @@ pub struct ConnectionOptions {
     /// Additional raw `DuckDB` `Config` key-value pairs applied before opening
     /// (e.g. `storage_compatibility_version`, `extension_directory`).
     pub config_options: Vec<(String, String)>,
-    /// Optional trusted SQL executed after extensions are loaded.
+    /// Optional trusted SQL executed after session options and before
+    /// extensions, `cache_httpfs`, object store secrets, and attachments.
     pub init_sql: Option<String>,
 }
 
@@ -172,7 +173,8 @@ impl ConnectionOptions {
         self
     }
 
-    /// Set optional trusted initialization SQL executed after extensions are loaded.
+    /// Set optional trusted initialization SQL executed before extensions,
+    /// `cache_httpfs`, object store secrets, and attachments.
     #[must_use]
     pub fn init_sql(mut self, sql: impl Into<String>) -> Self {
         self.init_sql = Some(sql.into());
