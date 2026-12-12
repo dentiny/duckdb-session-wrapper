@@ -27,8 +27,9 @@ pub use duckdb;
 pub use error::{Error, Result};
 pub use error_struct::{ErrorStatus, ErrorStruct};
 pub use extension::{
-    ExtensionSource, ExtensionSpec, install_and_load_sql, load_community_extension,
-    load_core_extension, load_extension,
+    ExtensionInstallMode, ExtensionSource, ExtensionSpec, install_and_load_sql,
+    is_extension_loaded, load_community_extension, load_core_extension, load_extension,
+    load_extension_if_needed,
 };
 pub use object_fs::{DEFAULT_ATTACH_ALIAS, ObjectFsBackend, ObjectStorageMount};
 pub use pool::{ConnectionPool, PoolableConnection, PooledConnection};
