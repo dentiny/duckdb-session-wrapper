@@ -20,6 +20,6 @@ all = "warn"
 pedantic = "warn"
 
 [dependencies]
+anyhow = "1"
 # Keep DuckDB on the 1.5 / Arrow 58 binding line used by downstream consumers.
 duckdb = { version = "~1.10506.1", default-features = false }
-thiserror = "2"

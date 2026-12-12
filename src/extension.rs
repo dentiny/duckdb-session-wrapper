@@ -74,7 +74,7 @@ pub(crate) fn validate_extension_name(name: &str) -> Result<()> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     {
-        return Err(Error::InvalidConfig(format!(
+        return Err(Error::invalid_config(format!(
             "invalid duckdb extension name: {name:?}"
         )));
     }
@@ -99,8 +99,8 @@ pub fn install_and_load_sql(spec: &ExtensionSpec) -> Result<String> {
         ExtensionSource::Community => " FROM community".to_owned(),
         ExtensionSource::Repository(repo) => {
             if repo.trim().is_empty() || repo.contains('\0') {
-                return Err(Error::InvalidConfig(
-                    "extension repository must be non-empty and contain no NUL".to_owned(),
+                return Err(Error::invalid_config(
+                    "extension repository must be non-empty and contain no NUL",
                 ));
             }
             format!(" FROM {}", sql_literal(repo))
@@ -121,10 +121,7 @@ pub fn install_and_load_sql(spec: &ExtensionSpec) -> Result<String> {
 pub fn load_extension(conn: &Connection, spec: &ExtensionSpec) -> Result<()> {
     let sql = install_and_load_sql(spec)?;
     conn.execute_batch(&sql)
-        .map_err(|source| Error::ExtensionLoad {
-            name: spec.name.clone(),
-            source,
-        })
+        .map_err(|source| Error::extension_load(&spec.name, source))
 }
 
 /// Convenience wrapper for force-installing and loading a core extension.
