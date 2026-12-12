@@ -2,7 +2,10 @@
 
 use std::{fmt, path::PathBuf};
 
-use crate::{cache::CachePolicy, extension::ExtensionSpec, secret::ObjectStoreSecret};
+use crate::{
+    attach::RemoteAttachConfig, cache::CachePolicy, extension::ExtensionSpec,
+    object_fs::ObjectStorageConfig, secret::ObjectStoreSecret,
+};
 
 /// Where a `DuckDB` database is stored.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -52,6 +55,10 @@ pub struct ConnectionOptions {
     ///
     /// Strictly opt-in: when `None`, `cache_httpfs` is not installed or loaded.
     pub cache_policy: Option<CachePolicy>,
+    /// Optional `duckdb_object_storage` database attached after opening.
+    pub object_storage: Option<ObjectStorageConfig>,
+    /// Optional external/remote database attached via `ATTACH` after `init_sql`.
+    pub remote_attach: Option<RemoteAttachConfig>,
     /// Additional raw `DuckDB` `Config` key-value pairs applied before opening
     /// (e.g. `storage_compatibility_version`, `extension_directory`).
     pub config_options: Vec<(String, String)>,
@@ -126,6 +133,20 @@ impl ConnectionOptions {
     #[must_use]
     pub fn with_cache_policy(mut self, policy: CachePolicy) -> Self {
         self.cache_policy = Some(policy);
+        self
+    }
+
+    /// Attach a `duckdb_object_storage` (`duckdb_objfs://`) database when opening.
+    #[must_use]
+    pub fn with_object_storage(mut self, config: ObjectStorageConfig) -> Self {
+        self.object_storage = Some(config);
+        self
+    }
+
+    /// Attach an external local or remote `DuckDB` database after `init_sql` runs.
+    #[must_use]
+    pub fn with_remote_attach(mut self, config: RemoteAttachConfig) -> Self {
+        self.remote_attach = Some(config);
         self
     }
 

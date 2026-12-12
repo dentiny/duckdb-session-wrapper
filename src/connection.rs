@@ -9,11 +9,13 @@ use std::{
 use duckdb::{AccessMode, Config, Connection};
 
 use crate::{
+    attach::RemoteAttachConfig,
     cache::{CachePolicy, configure_cache_httpfs},
     config::{ConnectionOptions, DatabaseTarget},
     error::{Error, Result},
     extension::load_extension,
-    sql::quote_str,
+    object_fs::ObjectStorageConfig,
+    sql::{quote_ident, quote_str},
 };
 
 /// A `DuckDB` [`Connection`] paired with optional owned scratch storage.
@@ -27,6 +29,7 @@ pub struct ManagedConnection {
     connection: Connection,
     scratch_dir: Option<Arc<tempfile::TempDir>>,
     default_cache_dir: PathBuf,
+    attached_aliases: Vec<String>,
     options: ConnectionOptions,
 }
 
@@ -57,11 +60,13 @@ impl ManagedConnection {
 
         apply_common_setup(&connection, options, &default_cache_dir)?;
         apply_init_sql(&connection, options)?;
+        let attached_aliases = apply_attachments(&connection, options, &default_cache_dir)?;
 
         Ok(Self {
             connection,
             scratch_dir: prepared.scratch_dir,
             default_cache_dir,
+            attached_aliases,
             options: options.clone(),
         })
     }
@@ -78,11 +83,13 @@ impl ManagedConnection {
 
         apply_common_setup(&connection, options, &default_cache_dir)?;
         apply_init_sql(&connection, options)?;
+        let attached_aliases = apply_attachments(&connection, options, &default_cache_dir)?;
 
         Ok(Self {
             connection,
             scratch_dir: prepared.scratch_dir,
             default_cache_dir,
+            attached_aliases,
             options: options.clone(),
         })
     }
@@ -108,11 +115,13 @@ impl ManagedConnection {
 
         apply_common_setup(&connection, &opts, &default_cache_dir)?;
         apply_init_sql(&connection, &opts)?;
+        let attached_aliases = apply_attachments(&connection, &opts, &default_cache_dir)?;
 
         Ok(Self {
             connection,
             scratch_dir: Some(scratch),
             default_cache_dir,
+            attached_aliases,
             options: opts,
         })
     }
@@ -145,6 +154,36 @@ impl ManagedConnection {
         configure_cache_httpfs(&self.connection, policy, &self.default_cache_dir)
     }
 
+    /// Attach a `duckdb_object_storage` (`duckdb_objfs://`) catalog on this connection.
+    ///
+    /// The alias is recorded so [`Self::detach_and_close`] cleanly detaches it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if extension loading, cache configuration, or attaching fails.
+    pub fn attach_object_storage(
+        &mut self,
+        config: &ObjectStorageConfig,
+        read_only: bool,
+    ) -> Result<()> {
+        config.attach(&self.connection, read_only, &self.default_cache_dir)?;
+        self.attached_aliases.push(config.attach_alias.clone());
+        Ok(())
+    }
+
+    /// Attach an external local or remote `DuckDB` catalog on this connection.
+    ///
+    /// The alias is recorded so [`Self::detach_and_close`] cleanly detaches it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `config` is invalid or `DuckDB` fails to attach.
+    pub fn attach_remote(&mut self, config: &RemoteAttachConfig) -> Result<()> {
+        config.attach(&self.connection)?;
+        self.attached_aliases.push(config.alias.clone());
+        Ok(())
+    }
+
     /// Clone this connection against the same underlying `DuckDB` instance.
     ///
     /// Preserves the current `search_path`, re-applies session-level options
@@ -167,8 +206,25 @@ impl ManagedConnection {
             connection,
             scratch_dir: self.scratch_dir.clone(),
             default_cache_dir: self.default_cache_dir.clone(),
+            attached_aliases: self.attached_aliases.clone(),
             options,
         })
+    }
+
+    /// Switch back to `memory` and `DETACH` any attached catalogs before closing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if detaching or closing the `DuckDB` connection fails.
+    pub fn detach_and_close(self) -> Result<()> {
+        if !self.attached_aliases.is_empty() {
+            self.connection.execute_batch("USE memory;")?;
+            for alias in self.attached_aliases.iter().rev() {
+                self.connection
+                    .execute_batch(&format!("DETACH {};", quote_ident(alias)))?;
+            }
+        }
+        self.close()
     }
 
     /// Explicitly close the `DuckDB` connection and release any owned scratch directory.
@@ -279,4 +335,21 @@ fn apply_init_sql(conn: &Connection, options: &ConnectionOptions) -> Result<()> 
         conn.execute_batch(sql).map_err(|_| Error::init_sql())?;
     }
     Ok(())
+}
+
+fn apply_attachments(
+    conn: &Connection,
+    options: &ConnectionOptions,
+    default_cache_dir: &Path,
+) -> Result<Vec<String>> {
+    let mut aliases = Vec::new();
+    if let Some(cfg) = &options.object_storage {
+        cfg.attach(conn, options.read_only, default_cache_dir)?;
+        aliases.push(cfg.attach_alias.clone());
+    }
+    if let Some(cfg) = &options.remote_attach {
+        cfg.attach(conn)?;
+        aliases.push(cfg.alias.clone());
+    }
+    Ok(aliases)
 }
