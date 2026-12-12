@@ -37,7 +37,7 @@ impl ObjectStoreSecret {
     /// # Errors
     ///
     /// Returns [`Error::InvalidConfig`] if the configuration is invalid, or
-    /// [`Error::InitSql`] if executing the secret SQL fails (omitting SQL text
+    /// [`Error::Secret`] if executing the secret SQL fails (omitting SQL text
     /// so credentials cannot leak into error logs).
     pub fn apply(&self, conn: &Connection) -> Result<()> {
         match self {
@@ -282,11 +282,11 @@ impl S3SecretConfig {
     /// # Errors
     ///
     /// Returns [`Error::InvalidConfig`] if the configuration is invalid, or
-    /// [`Error::InitSql`] if executing the secret SQL fails (omitting SQL text
+    /// [`Error::Secret`] if executing the secret SQL fails (omitting SQL text
     /// so credentials cannot leak into error logs).
     pub fn apply(&self, conn: &Connection) -> Result<()> {
         let sql = self.to_sql()?;
-        conn.execute_batch(&sql).map_err(|_| Error::init_sql())
+        conn.execute_batch(&sql).map_err(|_| Error::secret())
     }
 }
 

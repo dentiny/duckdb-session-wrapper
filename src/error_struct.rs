@@ -28,7 +28,7 @@ pub struct ErrorStruct {
     /// Retryability classification.
     pub status: ErrorStatus,
     /// Underlying cause wrapped in `Arc` so [`crate::Error`] remains `Clone`.
-    pub source: Option<Arc<anyhow::Error>>,
+    pub source: Option<Arc<dyn std::error::Error + Send + Sync + 'static>>,
     /// Source file, line, and column where the error was constructed.
     pub location: Option<String>,
 }
@@ -71,15 +71,17 @@ impl ErrorStruct {
     ///
     /// Panics if a source error has already been set.
     #[must_use]
-    pub fn with_source(mut self, source: impl Into<anyhow::Error>) -> Self {
+    pub fn with_source(mut self, source: impl std::error::Error + Send + Sync + 'static) -> Self {
         assert!(self.source.is_none(), "the source error has been set");
-        self.source = Some(Arc::new(source.into()));
+        self.source = Some(Arc::new(source));
         self
     }
 
     /// Return the underlying cause, for downcasting to a concrete error type.
     #[must_use]
     pub fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.source.as_ref().map(|source| source.as_ref().as_ref())
+        self.source
+            .as_deref()
+            .map(|source| source as &(dyn std::error::Error + 'static))
     }
 }
