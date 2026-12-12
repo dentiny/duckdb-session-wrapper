@@ -56,7 +56,7 @@ impl ManagedConnection {
     pub fn open_in_memory(options: &ConnectionOptions) -> Result<Self> {
         let prepared = build_duckdb_config(options, false)?;
         let connection = Connection::open_in_memory_with_flags(prepared.config)?;
-        let default_cache_dir = prepared.spill_root.join("http-cache");
+        let default_cache_dir = prepared.scratch_root.join("cache");
 
         apply_common_setup(&connection, options, &default_cache_dir)?;
         let attached_aliases = apply_attachments(&connection, options)?;
@@ -78,7 +78,7 @@ impl ManagedConnection {
     pub fn open_local(path: impl AsRef<Path>, options: &ConnectionOptions) -> Result<Self> {
         let prepared = build_duckdb_config(options, options.read_only)?;
         let connection = Connection::open_with_flags(path, prepared.config)?;
-        let default_cache_dir = prepared.spill_root.join("http-cache");
+        let default_cache_dir = prepared.scratch_root.join("cache");
 
         apply_common_setup(&connection, options, &default_cache_dir)?;
         let attached_aliases = apply_attachments(&connection, options)?;
@@ -103,13 +103,18 @@ impl ManagedConnection {
     pub fn open_temporary(options: &ConnectionOptions) -> Result<Self> {
         let scratch = Arc::new(tempfile::tempdir()?);
         let mut opts = options.clone();
-        if opts.temp_directory.is_none() {
+        let has_custom_temp_dir = opts.temp_directory.is_some();
+        if !has_custom_temp_dir {
             opts.temp_directory = Some(scratch.path().join("spill"));
         }
         let prepared = build_duckdb_config(&opts, false)?;
         let db_path = scratch.path().join("temporary.duckdb");
         let connection = Connection::open_with_flags(db_path, prepared.config)?;
-        let default_cache_dir = prepared.spill_root.join("http-cache");
+        let default_cache_dir = if has_custom_temp_dir {
+            prepared.scratch_root.join("cache")
+        } else {
+            scratch.path().join("cache")
+        };
 
         apply_common_setup(&connection, &opts, &default_cache_dir)?;
         let attached_aliases = apply_attachments(&connection, &opts)?;
@@ -187,6 +192,9 @@ impl ManagedConnection {
     ///
     /// Preserves the current `search_path`, re-applies session-level options
     /// (such as `errors_as_json`), and retains the shared temporary scratch directory.
+    /// Clones do not inherit ownership of `attached_aliases` so calling
+    /// [`Self::detach_and_close`] on a clone will not detach catalogs still in use
+    /// by the original connection or sibling clones.
     ///
     /// # Errors
     ///
@@ -205,12 +213,12 @@ impl ManagedConnection {
             connection,
             scratch_dir: self.scratch_dir.clone(),
             default_cache_dir: self.default_cache_dir.clone(),
-            attached_aliases: self.attached_aliases.clone(),
+            attached_aliases: Vec::new(),
             options,
         })
     }
 
-    /// Switch back to `memory` and `DETACH` any attached catalogs before closing.
+    /// Switch back to `memory` and `DETACH` any catalogs attached by this connection before closing.
     ///
     /// # Errors
     ///
@@ -258,7 +266,7 @@ impl DerefMut for ManagedConnection {
 struct PreparedConfig {
     config: Config,
     scratch_dir: Option<Arc<tempfile::TempDir>>,
-    spill_root: PathBuf,
+    scratch_root: PathBuf,
 }
 
 fn build_duckdb_config(options: &ConnectionOptions, read_only: bool) -> Result<PreparedConfig> {
@@ -280,7 +288,7 @@ fn build_duckdb_config(options: &ConnectionOptions, read_only: bool) -> Result<P
         config = config.with(key, value)?;
     }
 
-    let (scratch_dir, spill_root) = if let Some(dir) = &options.temp_directory {
+    let (scratch_dir, scratch_root) = if let Some(dir) = &options.temp_directory {
         std::fs::create_dir_all(dir)?;
         config = config.with("temp_directory", dir.to_string_lossy().as_ref())?;
         (None, dir.clone())
@@ -295,7 +303,7 @@ fn build_duckdb_config(options: &ConnectionOptions, read_only: bool) -> Result<P
     Ok(PreparedConfig {
         config,
         scratch_dir,
-        spill_root,
+        scratch_root,
     })
 }
 
