@@ -1,0 +1,25 @@
+[package]
+name = "duckdb-session-wrapper"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/dentiny/duckdb-session-wrapper"
+description = "A thin, general-purpose session wrapper around duckdb-rs"
+
+[features]
+# Do not enable `bundled` by default so consumers linking a prebuilt DuckDB
+# C runtime or running inside an extension host do not pull in libduckdb-sys.
+default = []
+bundled = ["duckdb/bundled"]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"
+pedantic = "warn"
+
+[dependencies]
+# Keep DuckDB on the 1.5 / Arrow 58 binding line used by downstream consumers.
+duckdb = { version = "~1.10506.1", default-features = false }
+thiserror = "2"
