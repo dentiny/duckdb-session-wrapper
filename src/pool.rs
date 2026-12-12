@@ -1,4 +1,4 @@
-//! Bounded idle connection pool sharing a single [`ManagedConnection`] database.
+//! Bounded idle connection pool sharing a single `DuckDB` database instance.
 
 use std::{
     collections::VecDeque,
@@ -13,26 +13,59 @@ use crate::{
 
 const DEFAULT_MAX_IDLE: usize = 16;
 
+/// A `DuckDB` connection handle that can be cloned on demand by [`ConnectionPool`].
+///
+/// Implemented out of the box for [`ManagedConnection`]. Downstream crates wrapping
+/// [`ManagedConnection`] (for example, a domain-specific database handle) can implement
+/// this trait to pool their own wrapper type directly without duplicating pool logic.
+pub trait PoolableConnection: Sized {
+    /// Error type returned by [`ConnectionPool::get`].
+    type Error;
+
+    /// Clone this connection against the same underlying `DuckDB` instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if cloning the underlying connection fails.
+    fn try_clone_connection(&self) -> std::result::Result<Self, Self::Error>;
+
+    /// Construct the error returned when the pool's internal mutex is poisoned.
+    fn pool_poisoned_error() -> Self::Error;
+}
+
+impl PoolableConnection for ManagedConnection {
+    type Error = Error;
+
+    fn try_clone_connection(&self) -> Result<Self> {
+        self.try_clone()
+    }
+
+    fn pool_poisoned_error() -> Self::Error {
+        Error::pool_poisoned()
+    }
+}
+
 /// Reuse cloned `DuckDB` connections and their prepared-statement caches while
 /// sharing one underlying database instance.
 ///
+/// Defaults to pooling [`ManagedConnection`], and can pool any [`PoolableConnection`].
 /// Active checkouts grow on demand; retained idle connections are bounded by
 /// `max_idle`. Evicted connections are dropped outside the pool mutex so
 /// closing a connection never blocks other checkouts.
-pub struct ConnectionPool {
-    connections: Mutex<PoolState>,
+pub struct ConnectionPool<C = ManagedConnection> {
+    connections: Mutex<PoolState<C>>,
     max_idle: usize,
 }
 
-struct PoolState {
-    owner: ManagedConnection,
-    idle: VecDeque<ManagedConnection>,
+struct PoolState<C> {
+    owner: C,
+    idle: VecDeque<C>,
 }
 
-impl ConnectionPool {
+impl<C> ConnectionPool<C> {
     /// Create a pool retaining at most 16 idle connections.
     #[must_use]
-    pub fn new(owner: ManagedConnection) -> Self {
+    pub fn new(owner: C) -> Self {
         Self::with_max_idle(owner, DEFAULT_MAX_IDLE)
     }
 
@@ -40,7 +73,7 @@ impl ConnectionPool {
     ///
     /// Passing `0` disables idle retention while still cloning from `owner` on demand.
     #[must_use]
-    pub fn with_max_idle(owner: ManagedConnection, max_idle: usize) -> Self {
+    pub fn with_max_idle(owner: C, max_idle: usize) -> Self {
         Self {
             connections: Mutex::new(PoolState {
                 owner,
@@ -55,7 +88,9 @@ impl ConnectionPool {
     pub const fn max_idle(&self) -> usize {
         self.max_idle
     }
+}
 
+impl<C: PoolableConnection> ConnectionPool<C> {
     /// Check out the most recently returned connection, or clone a new one if none is idle.
     ///
     /// The returned [`PooledConnection`] automatically returns the connection to the
@@ -63,16 +98,16 @@ impl ConnectionPool {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::PoolPoisoned`] if the pool mutex is poisoned, or a `DuckDB`
-    /// error if cloning a new connection fails.
-    pub fn get(&self) -> Result<PooledConnection<'_>> {
+    /// Returns [`PoolableConnection::pool_poisoned_error`] if the pool mutex is poisoned,
+    /// or the error from [`PoolableConnection::try_clone_connection`] if cloning fails.
+    pub fn get(&self) -> std::result::Result<PooledConnection<'_, C>, C::Error> {
         let mut state = self
             .connections
             .lock()
-            .map_err(|_| Error::pool_poisoned())?;
+            .map_err(|_| C::pool_poisoned_error())?;
         let connection = match state.idle.pop_back() {
             Some(conn) => conn,
-            None => state.owner.try_clone()?,
+            None => state.owner.try_clone_connection()?,
         };
         Ok(PooledConnection {
             pool: self,
@@ -81,14 +116,14 @@ impl ConnectionPool {
     }
 }
 
-/// A checked-out [`ManagedConnection`] that returns to its [`ConnectionPool`] on drop.
-pub struct PooledConnection<'a> {
-    pool: &'a ConnectionPool,
-    connection: Option<ManagedConnection>,
+/// A checked-out connection that returns to its [`ConnectionPool`] on drop.
+pub struct PooledConnection<'a, C = ManagedConnection> {
+    pool: &'a ConnectionPool<C>,
+    connection: Option<C>,
 }
 
-impl Deref for PooledConnection<'_> {
-    type Target = ManagedConnection;
+impl<C> Deref for PooledConnection<'_, C> {
+    type Target = C;
 
     fn deref(&self) -> &Self::Target {
         self.connection
@@ -97,7 +132,7 @@ impl Deref for PooledConnection<'_> {
     }
 }
 
-impl DerefMut for PooledConnection<'_> {
+impl<C> DerefMut for PooledConnection<'_, C> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.connection
             .as_mut()
@@ -105,7 +140,7 @@ impl DerefMut for PooledConnection<'_> {
     }
 }
 
-impl Drop for PooledConnection<'_> {
+impl<C> Drop for PooledConnection<'_, C> {
     fn drop(&mut self) {
         let Some(connection) = self.connection.take() else {
             return;
