@@ -9,7 +9,6 @@ use duckdb::Connection;
 
 use crate::{
     error::{Error, Result},
-    extension::load_community_extension,
     sql::sql_literal,
 };
 
@@ -169,12 +168,16 @@ impl CachePolicy {
     }
 }
 
-/// Load `cache_httpfs` from the community repository and apply `policy`.
+/// Apply `policy` for `cache_httpfs` on `conn`.
+///
+/// Callers are responsible for installing and loading `cache_httpfs` beforehand
+/// (for example via [`crate::load_community_extension`], [`crate::ConnectionOptions::with_extension`],
+/// or [`crate::ConnectionOptions::init_sql`]).
 ///
 /// # Errors
 ///
 /// Returns an error if validating `policy`, creating the cache directory,
-/// loading `cache_httpfs`, or applying the settings fails.
+/// or applying the settings fails.
 pub fn configure_cache_httpfs(
     conn: &Connection,
     policy: &CachePolicy,
@@ -185,7 +188,6 @@ pub fn configure_cache_httpfs(
         let dir = directory.as_deref().unwrap_or(default_directory);
         std::fs::create_dir_all(dir)?;
     }
-    load_community_extension(conn, "cache_httpfs")?;
     let sql = policy.to_sql(default_directory)?;
     conn.execute_batch(&sql)?;
     Ok(())

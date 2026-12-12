@@ -56,7 +56,8 @@ pub struct ConnectionOptions {
     pub object_store_secrets: Vec<ObjectStoreSecret>,
     /// Optional `cache_httpfs` policy applied on the connection.
     ///
-    /// Strictly opt-in: when `None`, `cache_httpfs` is not installed or loaded.
+    /// Expects `cache_httpfs` to be installed and loaded beforehand (for example
+    /// via [`Self::with_extension`] or [`Self::init_sql`]).
     pub cache_policy: Option<CachePolicy>,
     /// Optional `duckdb_object_storage` database attached after opening.
     pub object_storage: Option<ObjectStorageMount>,
