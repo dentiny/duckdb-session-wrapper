@@ -69,6 +69,13 @@ pub struct ConnectionOptions {
     /// Optional trusted SQL executed after session options and before
     /// extensions, `cache_httpfs`, object store secrets, and attachments.
     pub init_sql: Option<String>,
+    /// Optional trusted SQL executed on initial open (after attachments) and
+    /// replayed on every [`crate::ManagedConnection::try_clone`] after restoring
+    /// `search_path`.
+    ///
+    /// Useful for session-scoped `SET` options, temporary macros, or temporary
+    /// views that `DuckDB` does not carry across cloned connections.
+    pub session_init_sql: Option<String>,
 }
 
 impl ConnectionOptions {
@@ -179,6 +186,14 @@ impl ConnectionOptions {
     #[must_use]
     pub fn init_sql(mut self, sql: impl Into<String>) -> Self {
         self.init_sql = Some(sql.into());
+        self
+    }
+
+    /// Set optional trusted session SQL executed on initial open (after attachments)
+    /// and replayed on every [`crate::ManagedConnection::try_clone`].
+    #[must_use]
+    pub fn session_init_sql(mut self, sql: impl Into<String>) -> Self {
+        self.session_init_sql = Some(sql.into());
         self
     }
 }
