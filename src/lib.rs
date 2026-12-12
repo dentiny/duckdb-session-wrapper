@@ -12,6 +12,7 @@ pub mod connection;
 pub mod error;
 pub mod error_struct;
 pub mod extension;
+pub mod pool;
 pub mod sql;
 
 pub use config::{ConnectionOptions, DatabaseTarget};
@@ -23,4 +24,5 @@ pub use extension::{
     ExtensionSource, ExtensionSpec, install_and_load_sql, load_community_extension,
     load_core_extension, load_extension,
 };
+pub use pool::{ConnectionPool, PooledConnection};
 pub use sql::{quote_ident, quote_path, quote_str, sql_literal};
