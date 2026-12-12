@@ -30,7 +30,7 @@ pub use extension::{
     ExtensionSource, ExtensionSpec, install_and_load_sql, load_community_extension,
     load_core_extension, load_extension,
 };
-pub use object_fs::{DEFAULT_ATTACH_ALIAS, ObjectFsBackend, ObjectStorageConfig};
+pub use object_fs::{DEFAULT_ATTACH_ALIAS, ObjectFsBackend, ObjectStorageMount};
 pub use pool::{ConnectionPool, PooledConnection};
 pub use secret::{ObjectStoreSecret, S3Credentials, S3SecretConfig, S3UrlStyle};
 pub use sql::{quote_ident, quote_path, quote_str, sql_literal};

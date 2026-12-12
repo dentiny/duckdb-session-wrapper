@@ -3,8 +3,11 @@
 use std::{fmt, path::PathBuf};
 
 use crate::{
-    attach::RemoteAttachConfig, cache::CachePolicy, extension::ExtensionSpec,
-    object_fs::ObjectStorageConfig, secret::ObjectStoreSecret,
+    attach::RemoteAttachConfig,
+    cache::CachePolicy,
+    extension::ExtensionSpec,
+    object_fs::{ObjectFsBackend, ObjectStorageMount},
+    secret::ObjectStoreSecret,
 };
 
 /// Where a `DuckDB` database is stored.
@@ -56,7 +59,7 @@ pub struct ConnectionOptions {
     /// Strictly opt-in: when `None`, `cache_httpfs` is not installed or loaded.
     pub cache_policy: Option<CachePolicy>,
     /// Optional `duckdb_object_storage` database attached after opening.
-    pub object_storage: Option<ObjectStorageConfig>,
+    pub object_storage: Option<ObjectStorageMount>,
     /// Optional external/remote database attached via `ATTACH` after `init_sql`.
     pub remote_attach: Option<RemoteAttachConfig>,
     /// Additional raw `DuckDB` `Config` key-value pairs applied before opening
@@ -138,8 +141,20 @@ impl ConnectionOptions {
 
     /// Attach a `duckdb_object_storage` (`duckdb_objfs://`) database when opening.
     #[must_use]
-    pub fn with_object_storage(mut self, config: ObjectStorageConfig) -> Self {
-        self.object_storage = Some(config);
+    pub fn with_object_storage(
+        mut self,
+        db_name: impl Into<String>,
+        backend: ObjectFsBackend,
+    ) -> Self {
+        self.object_storage = Some(ObjectStorageMount::new(db_name, backend));
+        self
+    }
+
+    /// Attach a `duckdb_object_storage` database using an explicit [`ObjectStorageMount`]
+    /// (for example, to customize the catalog alias).
+    #[must_use]
+    pub fn with_object_storage_mount(mut self, mount: ObjectStorageMount) -> Self {
+        self.object_storage = Some(mount);
         self
     }
 

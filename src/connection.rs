@@ -14,7 +14,7 @@ use crate::{
     config::{ConnectionOptions, DatabaseTarget},
     error::{Error, Result},
     extension::load_extension,
-    object_fs::ObjectStorageConfig,
+    object_fs::ObjectStorageMount,
     sql::{quote_ident, quote_str},
 };
 
@@ -60,7 +60,7 @@ impl ManagedConnection {
 
         apply_common_setup(&connection, options, &default_cache_dir)?;
         apply_init_sql(&connection, options)?;
-        let attached_aliases = apply_attachments(&connection, options, &default_cache_dir)?;
+        let attached_aliases = apply_attachments(&connection, options)?;
 
         Ok(Self {
             connection,
@@ -83,7 +83,7 @@ impl ManagedConnection {
 
         apply_common_setup(&connection, options, &default_cache_dir)?;
         apply_init_sql(&connection, options)?;
-        let attached_aliases = apply_attachments(&connection, options, &default_cache_dir)?;
+        let attached_aliases = apply_attachments(&connection, options)?;
 
         Ok(Self {
             connection,
@@ -115,7 +115,7 @@ impl ManagedConnection {
 
         apply_common_setup(&connection, &opts, &default_cache_dir)?;
         apply_init_sql(&connection, &opts)?;
-        let attached_aliases = apply_attachments(&connection, &opts, &default_cache_dir)?;
+        let attached_aliases = apply_attachments(&connection, &opts)?;
 
         Ok(Self {
             connection,
@@ -160,14 +160,14 @@ impl ManagedConnection {
     ///
     /// # Errors
     ///
-    /// Returns an error if extension loading, cache configuration, or attaching fails.
+    /// Returns an error if extension loading or attaching fails.
     pub fn attach_object_storage(
         &mut self,
-        config: &ObjectStorageConfig,
+        mount: &ObjectStorageMount,
         read_only: bool,
     ) -> Result<()> {
-        config.attach(&self.connection, read_only, &self.default_cache_dir)?;
-        self.attached_aliases.push(config.attach_alias.clone());
+        mount.attach(&self.connection, read_only)?;
+        self.attached_aliases.push(mount.attach_alias.clone());
         Ok(())
     }
 
@@ -337,15 +337,11 @@ fn apply_init_sql(conn: &Connection, options: &ConnectionOptions) -> Result<()> 
     Ok(())
 }
 
-fn apply_attachments(
-    conn: &Connection,
-    options: &ConnectionOptions,
-    default_cache_dir: &Path,
-) -> Result<Vec<String>> {
+fn apply_attachments(conn: &Connection, options: &ConnectionOptions) -> Result<Vec<String>> {
     let mut aliases = Vec::new();
-    if let Some(cfg) = &options.object_storage {
-        cfg.attach(conn, options.read_only, default_cache_dir)?;
-        aliases.push(cfg.attach_alias.clone());
+    if let Some(mount) = &options.object_storage {
+        mount.attach(conn, options.read_only)?;
+        aliases.push(mount.attach_alias.clone());
     }
     if let Some(cfg) = &options.remote_attach {
         cfg.attach(conn)?;
