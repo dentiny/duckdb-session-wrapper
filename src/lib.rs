@@ -7,16 +7,19 @@
 //!   an extension host can depend on this crate safely.
 //! - `bundled`: Enables `duckdb/bundled` for standalone binaries and tests.
 
+pub mod attach;
 pub mod cache;
 pub mod config;
 pub mod connection;
 pub mod error;
 pub mod error_struct;
 pub mod extension;
+pub mod object_fs;
 pub mod pool;
 pub mod secret;
 pub mod sql;
 
+pub use attach::{DEFAULT_REMOTE_ATTACH_ALIAS, RemoteAttachConfig};
 pub use cache::{CachePolicy, configure_cache_httpfs};
 pub use config::{ConnectionOptions, DatabaseTarget};
 pub use connection::ManagedConnection;
@@ -27,6 +30,7 @@ pub use extension::{
     ExtensionSource, ExtensionSpec, install_and_load_sql, load_community_extension,
     load_core_extension, load_extension,
 };
+pub use object_fs::{DEFAULT_ATTACH_ALIAS, ObjectFsBackend, ObjectStorageMount};
 pub use pool::{ConnectionPool, PooledConnection};
 pub use secret::{ObjectStoreSecret, S3Credentials, S3SecretConfig, S3UrlStyle};
 pub use sql::{quote_ident, quote_path, quote_str, sql_literal};
