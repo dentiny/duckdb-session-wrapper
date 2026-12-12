@@ -7,11 +7,15 @@
 //!   an extension host can depend on this crate safely.
 //! - `bundled`: Enables `duckdb/bundled` for standalone binaries and tests.
 
+pub mod config;
+pub mod connection;
 pub mod error;
 pub mod error_struct;
 pub mod extension;
 pub mod sql;
 
+pub use config::{ConnectionOptions, DatabaseTarget};
+pub use connection::ManagedConnection;
 pub use duckdb;
 pub use error::{Error, Result};
 pub use error_struct::{ErrorStatus, ErrorStruct};

@@ -1,0 +1,125 @@
+//! Target and connection option builders for opening `DuckDB` sessions.
+
+use std::{fmt, path::PathBuf};
+
+use crate::extension::ExtensionSpec;
+
+/// Where a `DuckDB` database is stored.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DatabaseTarget {
+    /// In-memory `DuckDB` instance (`:memory:`).
+    InMemory,
+    /// Local filesystem `DuckDB` file.
+    Local(PathBuf),
+    /// Disposable on-disk `DuckDB` database inside a private temporary directory,
+    /// removed automatically when the connection and all of its clones are dropped.
+    Temporary,
+}
+
+impl fmt::Display for DatabaseTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InMemory => write!(f, ":memory:"),
+            Self::Local(path) => write!(f, "{}", path.display()),
+            Self::Temporary => write!(f, ":temporary:"),
+        }
+    }
+}
+
+/// Options applied when opening a [`crate::ManagedConnection`].
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ConnectionOptions {
+    /// Open a local database in read-only mode (ignored for in-memory and temporary databases).
+    pub read_only: bool,
+    /// `DuckDB` `max_memory` setting (e.g. `"512MB"`, `"4GB"`).
+    pub memory_limit: Option<String>,
+    /// `DuckDB` `threads` setting.
+    pub threads: Option<i64>,
+    /// Explicit spill directory. When `None`, [`crate::ManagedConnection`] creates
+    /// and retains a private temporary directory for the lifetime of the connection
+    /// and its clones.
+    pub temp_directory: Option<PathBuf>,
+    /// Optional `enable_external_file_cache` `DuckDB` config toggle.
+    pub enable_external_file_cache: Option<bool>,
+    /// When `true`, runs `SET errors_as_json = true` on the opened connection and
+    /// re-applies it on every [`crate::ManagedConnection::try_clone`].
+    pub errors_as_json: bool,
+    /// Additional `DuckDB` extensions to install and load after opening.
+    pub extensions: Vec<ExtensionSpec>,
+    /// Additional raw `DuckDB` `Config` key-value pairs applied before opening
+    /// (e.g. `storage_compatibility_version`, `extension_directory`).
+    pub config_options: Vec<(String, String)>,
+    /// Optional trusted SQL executed after extensions are loaded.
+    pub init_sql: Option<String>,
+}
+
+impl ConnectionOptions {
+    /// Create default writable connection options.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set read-only mode (applies to [`DatabaseTarget::Local`]).
+    #[must_use]
+    pub const fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+
+    /// Set `DuckDB` `max_memory` (e.g. `"512MB"`, `"4GB"`).
+    #[must_use]
+    pub fn memory_limit(mut self, limit: impl Into<String>) -> Self {
+        self.memory_limit = Some(limit.into());
+        self
+    }
+
+    /// Set `DuckDB` worker thread count.
+    #[must_use]
+    pub const fn threads(mut self, threads: i64) -> Self {
+        self.threads = Some(threads);
+        self
+    }
+
+    /// Set an explicit spill `temp_directory`.
+    #[must_use]
+    pub fn temp_directory(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.temp_directory = Some(dir.into());
+        self
+    }
+
+    /// Set `DuckDB`'s `enable_external_file_cache` configuration option.
+    #[must_use]
+    pub const fn enable_external_file_cache(mut self, enable: bool) -> Self {
+        self.enable_external_file_cache = Some(enable);
+        self
+    }
+
+    /// Enable structured JSON errors (`SET errors_as_json = true`).
+    #[must_use]
+    pub const fn errors_as_json(mut self, enable: bool) -> Self {
+        self.errors_as_json = enable;
+        self
+    }
+
+    /// Append an extension to install and load when opening the connection.
+    #[must_use]
+    pub fn with_extension(mut self, spec: ExtensionSpec) -> Self {
+        self.extensions.push(spec);
+        self
+    }
+
+    /// Append a raw `DuckDB` `Config` option applied before opening the database.
+    #[must_use]
+    pub fn with_config(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.config_options.push((key.into(), value.into()));
+        self
+    }
+
+    /// Set optional trusted initialization SQL executed after extensions are loaded.
+    #[must_use]
+    pub fn init_sql(mut self, sql: impl Into<String>) -> Self {
+        self.init_sql = Some(sql.into());
+        self
+    }
+}
