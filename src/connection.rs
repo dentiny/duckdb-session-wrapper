@@ -2,13 +2,14 @@
 
 use std::{
     ops::{Deref, DerefMut},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
 use duckdb::{AccessMode, Config, Connection};
 
 use crate::{
+    cache::{CachePolicy, configure_cache_httpfs},
     config::{ConnectionOptions, DatabaseTarget},
     error::{Error, Result},
     extension::load_extension,
@@ -25,6 +26,7 @@ pub struct ManagedConnection {
     // Drop order matters: close the DuckDB connection before removing temp files.
     connection: Connection,
     scratch_dir: Option<Arc<tempfile::TempDir>>,
+    default_cache_dir: PathBuf,
     options: ConnectionOptions,
 }
 
@@ -51,13 +53,15 @@ impl ManagedConnection {
     pub fn open_in_memory(options: &ConnectionOptions) -> Result<Self> {
         let prepared = build_duckdb_config(options, false)?;
         let connection = Connection::open_in_memory_with_flags(prepared.config)?;
+        let default_cache_dir = prepared.spill_root.join("http-cache");
 
-        apply_common_setup(&connection, options)?;
+        apply_common_setup(&connection, options, &default_cache_dir)?;
         apply_init_sql(&connection, options)?;
 
         Ok(Self {
             connection,
             scratch_dir: prepared.scratch_dir,
+            default_cache_dir,
             options: options.clone(),
         })
     }
@@ -70,13 +74,15 @@ impl ManagedConnection {
     pub fn open_local(path: impl AsRef<Path>, options: &ConnectionOptions) -> Result<Self> {
         let prepared = build_duckdb_config(options, options.read_only)?;
         let connection = Connection::open_with_flags(path, prepared.config)?;
+        let default_cache_dir = prepared.spill_root.join("http-cache");
 
-        apply_common_setup(&connection, options)?;
+        apply_common_setup(&connection, options, &default_cache_dir)?;
         apply_init_sql(&connection, options)?;
 
         Ok(Self {
             connection,
             scratch_dir: prepared.scratch_dir,
+            default_cache_dir,
             options: options.clone(),
         })
     }
@@ -98,13 +104,15 @@ impl ManagedConnection {
         let prepared = build_duckdb_config(&opts, false)?;
         let db_path = scratch.path().join("temporary.duckdb");
         let connection = Connection::open_with_flags(db_path, prepared.config)?;
+        let default_cache_dir = prepared.spill_root.join("http-cache");
 
-        apply_common_setup(&connection, &opts)?;
+        apply_common_setup(&connection, &opts, &default_cache_dir)?;
         apply_init_sql(&connection, &opts)?;
 
         Ok(Self {
             connection,
             scratch_dir: Some(scratch),
+            default_cache_dir,
             options: opts,
         })
     }
@@ -119,6 +127,22 @@ impl ManagedConnection {
     #[must_use]
     pub fn scratch_dir(&self) -> Option<&Path> {
         self.scratch_dir.as_deref().map(tempfile::TempDir::path)
+    }
+
+    /// Return the default on-disk `cache_httpfs` directory associated with this connection.
+    #[must_use]
+    pub fn default_cache_dir(&self) -> &Path {
+        &self.default_cache_dir
+    }
+
+    /// Load `cache_httpfs` and apply `policy` on this connection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if validating `policy`, creating the cache directory,
+    /// loading `cache_httpfs`, or applying the settings fails.
+    pub fn configure_cache_httpfs(&self, policy: &CachePolicy) -> Result<()> {
+        configure_cache_httpfs(&self.connection, policy, &self.default_cache_dir)
     }
 
     /// Clone this connection against the same underlying `DuckDB` instance.
@@ -142,6 +166,7 @@ impl ManagedConnection {
         Ok(Self {
             connection,
             scratch_dir: self.scratch_dir.clone(),
+            default_cache_dir: self.default_cache_dir.clone(),
             options,
         })
     }
@@ -178,6 +203,7 @@ impl DerefMut for ManagedConnection {
 struct PreparedConfig {
     config: Config,
     scratch_dir: Option<Arc<tempfile::TempDir>>,
+    spill_root: PathBuf,
 }
 
 fn build_duckdb_config(options: &ConnectionOptions, read_only: bool) -> Result<PreparedConfig> {
@@ -199,20 +225,22 @@ fn build_duckdb_config(options: &ConnectionOptions, read_only: bool) -> Result<P
         config = config.with(key, value)?;
     }
 
-    let scratch_dir = if let Some(dir) = &options.temp_directory {
+    let (scratch_dir, spill_root) = if let Some(dir) = &options.temp_directory {
         std::fs::create_dir_all(dir)?;
         config = config.with("temp_directory", dir.to_string_lossy().as_ref())?;
-        None
+        (None, dir.clone())
     } else {
         let dir = Arc::new(tempfile::tempdir()?);
         let spill = dir.path().join("spill");
         config = config.with("temp_directory", spill.to_string_lossy().as_ref())?;
-        Some(dir)
+        let root = dir.path().to_path_buf();
+        (Some(dir), root)
     };
 
     Ok(PreparedConfig {
         config,
         scratch_dir,
+        spill_root,
     })
 }
 
@@ -227,10 +255,20 @@ fn apply_session_options(conn: &Connection, options: &ConnectionOptions) -> Resu
     Ok(())
 }
 
-fn apply_common_setup(conn: &Connection, options: &ConnectionOptions) -> Result<()> {
+fn apply_common_setup(
+    conn: &Connection,
+    options: &ConnectionOptions,
+    default_cache_dir: &Path,
+) -> Result<()> {
     apply_session_options(conn, options)?;
+    if let Some(policy) = &options.cache_policy {
+        configure_cache_httpfs(conn, policy, default_cache_dir)?;
+    }
     for spec in &options.extensions {
         load_extension(conn, spec)?;
+    }
+    for secret in &options.object_store_secrets {
+        secret.apply(conn)?;
     }
     Ok(())
 }
