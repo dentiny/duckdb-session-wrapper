@@ -60,6 +60,7 @@ impl ManagedConnection {
 
         apply_common_setup(&connection, options, &default_cache_dir)?;
         let attached_aliases = apply_attachments(&connection, options)?;
+        apply_session_init_sql(&connection, options)?;
 
         Ok(Self {
             connection,
@@ -82,6 +83,7 @@ impl ManagedConnection {
 
         apply_common_setup(&connection, options, &default_cache_dir)?;
         let attached_aliases = apply_attachments(&connection, options)?;
+        apply_session_init_sql(&connection, options)?;
 
         Ok(Self {
             connection,
@@ -118,6 +120,7 @@ impl ManagedConnection {
 
         apply_common_setup(&connection, &opts, &default_cache_dir)?;
         let attached_aliases = apply_attachments(&connection, &opts)?;
+        apply_session_init_sql(&connection, &opts)?;
 
         Ok(Self {
             connection,
@@ -209,6 +212,7 @@ impl ManagedConnection {
         let options = self.options.clone();
         apply_session_options(&connection, &options)?;
         connection.execute_batch(&format!("SET search_path = '{}';", quote_str(&search_path)))?;
+        apply_session_init_sql(&connection, &options)?;
         Ok(Self {
             connection,
             scratch_dir: self.scratch_dir.clone(),
@@ -341,6 +345,14 @@ fn apply_common_setup(
 
 fn apply_init_sql(conn: &Connection, options: &ConnectionOptions) -> Result<()> {
     if let Some(sql) = &options.init_sql {
+        // DuckDB errors may echo SQL containing credentials; omit raw SQL text.
+        conn.execute_batch(sql).map_err(|_| Error::init_sql())?;
+    }
+    Ok(())
+}
+
+fn apply_session_init_sql(conn: &Connection, options: &ConnectionOptions) -> Result<()> {
+    if let Some(sql) = &options.session_init_sql {
         // DuckDB errors may echo SQL containing credentials; omit raw SQL text.
         conn.execute_batch(sql).map_err(|_| Error::init_sql())?;
     }
