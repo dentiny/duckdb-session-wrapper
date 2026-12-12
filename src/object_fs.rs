@@ -70,6 +70,27 @@ impl ObjectStorageMount {
         self
     }
 
+    /// Return the matching `s3://...` secret `SCOPE` for an [`ObjectFsBackend::S3`] mount.
+    ///
+    /// Returns `None` for [`ObjectFsBackend::Local`] mounts or if the S3 bucket name is blank.
+    #[must_use]
+    pub fn s3_scope(&self) -> Option<String> {
+        match &self.backend {
+            ObjectFsBackend::S3 { bucket, root } => {
+                if bucket.trim().is_empty() {
+                    return None;
+                }
+                let trimmed = root.trim_matches('/');
+                if trimmed.is_empty() {
+                    Some(format!("s3://{bucket}"))
+                } else {
+                    Some(format!("s3://{bucket}/{trimmed}"))
+                }
+            }
+            ObjectFsBackend::Local { .. } => None,
+        }
+    }
+
     /// Render the `SET duckdb_objfs_*` and `ATTACH`/`USE` SQL statements.
     ///
     /// # Errors

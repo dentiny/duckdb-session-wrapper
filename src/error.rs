@@ -20,7 +20,12 @@ pub enum Error {
     InvalidConfig(ErrorStruct),
 
     /// Failed to install or load a `DuckDB` extension.
-    ExtensionLoad(ErrorStruct),
+    ExtensionLoad {
+        /// Name of the extension that failed to install or load.
+        name: String,
+        /// Shared error payload.
+        inner: ErrorStruct,
+    },
 
     /// Executing initialization SQL failed; SQL text is omitted to
     /// avoid leaking credentials into logs or error chains.
@@ -50,13 +55,14 @@ impl Error {
     #[must_use]
     #[track_caller]
     pub fn extension_load(name: &str, source: duckdb::Error) -> Self {
-        Self::ExtensionLoad(
-            ErrorStruct::new(
+        Self::ExtensionLoad {
+            name: name.to_owned(),
+            inner: ErrorStruct::new(
                 format!("failed to load duckdb extension `{name}`"),
                 ErrorStatus::Permanent,
             )
             .with_source(source),
-        )
+        }
     }
 
     /// Construct a credential-safe [`Error::InitSql`] capturing the caller's location.
@@ -106,12 +112,33 @@ impl Error {
             Self::DuckDb(inner)
             | Self::Io(inner)
             | Self::InvalidConfig(inner)
-            | Self::ExtensionLoad(inner)
+            | Self::ExtensionLoad { inner, .. }
             | Self::InitSql(inner)
             | Self::Secret(inner)
             | Self::Attach(inner)
             | Self::PoolPoisoned(inner) => inner,
         }
+    }
+
+    /// Return the extension name if this is an [`Error::ExtensionLoad`].
+    #[must_use]
+    pub fn extension_name(&self) -> Option<&str> {
+        match self {
+            Self::ExtensionLoad { name, .. } => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Downcast the underlying cause to [`duckdb::Error`], if present.
+    #[must_use]
+    pub fn as_duckdb_error(&self) -> Option<&duckdb::Error> {
+        self.inner().source()?.downcast_ref::<duckdb::Error>()
+    }
+
+    /// Downcast the underlying cause to [`io::Error`], if present.
+    #[must_use]
+    pub fn as_io_error(&self) -> Option<&io::Error> {
+        self.inner().source()?.downcast_ref::<io::Error>()
     }
 
     /// Return whether retrying the failed operation could succeed.

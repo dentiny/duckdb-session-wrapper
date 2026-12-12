@@ -1,5 +1,7 @@
 //! Object store secret configuration for `DuckDB` sessions.
 
+use std::fmt;
+
 use duckdb::Connection;
 
 use crate::{
@@ -71,7 +73,7 @@ impl S3UrlStyle {
 }
 
 /// How `DuckDB` obtains credentials for an S3 secret.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub enum S3Credentials {
     /// Use `DuckDB`'s AWS `credential_chain` provider (e.g. `env`, instance metadata).
     CredentialChain {
@@ -94,6 +96,38 @@ pub enum S3Credentials {
         /// Optional temporary session token.
         session_token: Option<String>,
     },
+}
+
+impl fmt::Debug for S3Credentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CredentialChain { chain } => f
+                .debug_struct("CredentialChain")
+                .field("chain", chain)
+                .finish(),
+            Self::EnvVars {
+                access_key_env,
+                secret_key_env,
+            } => f
+                .debug_struct("EnvVars")
+                .field("access_key_env", access_key_env)
+                .field("secret_key_env", secret_key_env)
+                .finish(),
+            Self::Static {
+                access_key_id,
+                session_token,
+                ..
+            } => f
+                .debug_struct("Static")
+                .field("access_key_id", access_key_id)
+                .field("secret_access_key", &"<REDACTED>")
+                .field(
+                    "session_token",
+                    &session_token.as_ref().map(|_| "<REDACTED>"),
+                )
+                .finish(),
+        }
+    }
 }
 
 impl Default for S3Credentials {
@@ -299,4 +333,24 @@ pub(crate) fn parse_endpoint(endpoint: &str) -> (bool, &str) {
         (true, endpoint)
     };
     (use_ssl, host.trim_end_matches('/'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redacts_static_credentials_in_debug_output() {
+        let secret =
+            S3SecretConfig::new("prod_s3", "us-east-1").with_credentials(S3Credentials::Static {
+                access_key_id: "AKIAEXAMPLE".to_owned(),
+                secret_access_key: "top-secret-value".to_owned(),
+                session_token: Some("top-secret-token".to_owned()),
+            });
+        let debug = format!("{secret:?}");
+        assert!(debug.contains("AKIAEXAMPLE"));
+        assert!(!debug.contains("top-secret-value"));
+        assert!(!debug.contains("top-secret-token"));
+        assert!(debug.contains("<REDACTED>"));
+    }
 }

@@ -164,3 +164,61 @@ impl<C> Drop for PooledConnection<'_, C> {
         drop(evicted);
     }
 }
+
+#[cfg(all(test, feature = "bundled"))]
+mod tests {
+    use super::*;
+    use crate::config::ConnectionOptions;
+
+    #[test]
+    fn checks_out_reuses_and_evicts_connections() {
+        let owner = ManagedConnection::open_in_memory(&ConnectionOptions::new()).unwrap();
+        owner
+            .execute_batch("CREATE TABLE nums (n INT); INSERT INTO nums VALUES (10), (20);")
+            .unwrap();
+        let pool = ConnectionPool::with_max_idle(owner, 1);
+        assert_eq!(pool.max_idle(), 1);
+
+        let c1 = pool.get().unwrap();
+        let c2 = pool.get().unwrap();
+        let sum1: i64 = c1
+            .query_row("SELECT sum(n) FROM nums", [], |r| r.get(0))
+            .unwrap();
+        let sum2: i64 = c2
+            .query_row("SELECT sum(n) FROM nums", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!((sum1, sum2), (30, 30));
+        // Returning two connections to a pool with max_idle = 1 evicts the oldest.
+        drop(c1);
+        drop(c2);
+
+        let c3 = pool.get().unwrap();
+        let count: i64 = c3
+            .query_row("SELECT count(*) FROM nums", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn supports_custom_poolable_wrapper() {
+        struct CustomDb(ManagedConnection);
+
+        impl PoolableConnection for CustomDb {
+            type Error = Error;
+
+            fn try_clone_connection(&self) -> Result<Self> {
+                Ok(Self(self.0.try_clone()?))
+            }
+
+            fn pool_poisoned_error() -> Self::Error {
+                Error::pool_poisoned()
+            }
+        }
+
+        let owner = CustomDb(ManagedConnection::open_in_memory(&ConnectionOptions::new()).unwrap());
+        let pool = ConnectionPool::with_max_idle(owner, 0);
+        let guard = pool.get().unwrap();
+        let one: i32 = guard.0.query_row("SELECT 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(one, 1);
+    }
+}
