@@ -14,7 +14,7 @@ use duckdb::Connection;
 
 use crate::{
     error::{Error, Result},
-    extension::load_community_extension,
+    extension::{ExtensionSpec, load_extension_if_needed},
     sql::{quote_ident, quote_path, quote_str},
 };
 
@@ -130,13 +130,14 @@ impl ObjectStorageMount {
         format!("USE memory; DETACH {};", quote_ident(&self.attach_alias))
     }
 
-    /// Force-install and load `duckdb_object_storage`, then attach this database on `conn`.
+    /// Ensure `duckdb_object_storage` is loaded (force-installing if not yet loaded),
+    /// then attach this database on `conn`.
     ///
     /// # Errors
     ///
     /// Returns an error if extension loading or attaching fails.
     pub fn attach(&self, conn: &Connection, read_only: bool) -> Result<()> {
-        load_community_extension(conn, "duckdb_object_storage")?;
+        load_extension_if_needed(conn, &ExtensionSpec::community("duckdb_object_storage"))?;
         let sql = self.setup_sql(read_only)?;
         conn.execute_batch(&sql)?;
         Ok(())
