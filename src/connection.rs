@@ -9,12 +9,12 @@ use std::{
 use duckdb::{AccessMode, Config, Connection};
 
 use crate::{
-    attach::RemoteAttachConfig,
-    cache::{CachePolicy, configure_cache_httpfs},
+    attach::{RemoteAttachConfig, attach_remote},
+    cache_httpfs::{CachePolicy, configure_cache_httpfs},
     config::{ConnectionOptions, DatabaseTarget},
     error::{Error, Result},
     extension::load_extension,
-    object_fs::ObjectStorageMount,
+    object_fs::{ObjectStorageMount, attach_object_storage},
     sql::{quote_ident, quote_str},
 };
 
@@ -180,7 +180,7 @@ impl ManagedConnection {
         mount: &ObjectStorageMount,
         read_only: bool,
     ) -> Result<()> {
-        mount.attach(&self.connection, read_only)?;
+        attach_object_storage(&self.connection, mount, read_only)?;
         self.attached_aliases.push(mount.attach_alias.clone());
         Ok(())
     }
@@ -193,7 +193,7 @@ impl ManagedConnection {
     ///
     /// Returns an error if `config` is invalid or `DuckDB` fails to attach.
     pub fn attach_remote(&mut self, config: &RemoteAttachConfig) -> Result<()> {
-        config.attach(&self.connection)?;
+        attach_remote(&self.connection, config)?;
         self.attached_aliases.push(config.alias.clone());
         Ok(())
     }
@@ -376,11 +376,11 @@ fn query_current_database(conn: &Connection) -> Result<String> {
 fn apply_attachments(conn: &Connection, options: &ConnectionOptions) -> Result<Vec<String>> {
     let mut aliases = Vec::new();
     if let Some(mount) = &options.object_storage {
-        mount.attach(conn, options.read_only)?;
+        attach_object_storage(conn, mount, options.read_only)?;
         aliases.push(mount.attach_alias.clone());
     }
     if let Some(cfg) = &options.remote_attach {
-        cfg.attach(conn)?;
+        attach_remote(conn, cfg)?;
         aliases.push(cfg.alias.clone());
     }
     Ok(aliases)

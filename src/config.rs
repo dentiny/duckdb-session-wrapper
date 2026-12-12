@@ -4,7 +4,7 @@ use std::{fmt, path::PathBuf};
 
 use crate::{
     attach::RemoteAttachConfig,
-    cache::CachePolicy,
+    cache_httpfs::CachePolicy,
     extension::ExtensionSpec,
     object_fs::{ObjectFsBackend, ObjectStorageMount},
     secret::ObjectStoreSecret,

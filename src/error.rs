@@ -166,6 +166,15 @@ impl std::error::Error for Error {
     }
 }
 
+impl From<duckdb_util::Error> for Error {
+    #[track_caller]
+    fn from(source: duckdb_util::Error) -> Self {
+        match source {
+            duckdb_util::Error::InvalidConfig(message) => Self::invalid_config(message),
+        }
+    }
+}
+
 impl From<duckdb::Error> for Error {
     #[track_caller]
     fn from(source: duckdb::Error) -> Self {
