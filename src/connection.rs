@@ -10,7 +10,7 @@ use duckdb::{AccessMode, Config, Connection};
 
 use crate::{
     attach::{RemoteAttachConfig, attach_remote},
-    cache::{CachePolicy, configure_cache_httpfs},
+    cache_httpfs::{CachePolicy, configure_cache_httpfs},
     config::{ConnectionOptions, DatabaseTarget},
     error::{Error, Result},
     extension::load_extension,
