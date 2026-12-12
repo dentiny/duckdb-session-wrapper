@@ -22,9 +22,13 @@ pub enum Error {
     /// Failed to install or load a `DuckDB` extension.
     ExtensionLoad(ErrorStruct),
 
-    /// Executing initialization or secret SQL failed; SQL text is omitted to
+    /// Executing initialization SQL failed; SQL text is omitted to
     /// avoid leaking credentials into logs or error chains.
     InitSql(ErrorStruct),
+
+    /// Creating a `DuckDB` secret failed; SQL text is omitted to avoid
+    /// leaking credentials into logs or error chains.
+    Secret(ErrorStruct),
 
     /// Attaching an external database failed; SQL text is omitted to avoid
     /// leaking credentials or signed URLs.
@@ -65,6 +69,16 @@ impl Error {
         ))
     }
 
+    /// Construct a credential-safe [`Error::Secret`] capturing the caller's location.
+    #[must_use]
+    #[track_caller]
+    pub fn secret() -> Self {
+        Self::Secret(ErrorStruct::new(
+            "failed to create duckdb secret",
+            ErrorStatus::Permanent,
+        ))
+    }
+
     /// Construct a credential-safe [`Error::Attach`] capturing the caller's location.
     #[must_use]
     #[track_caller]
@@ -94,6 +108,7 @@ impl Error {
             | Self::InvalidConfig(inner)
             | Self::ExtensionLoad(inner)
             | Self::InitSql(inner)
+            | Self::Secret(inner)
             | Self::Attach(inner)
             | Self::PoolPoisoned(inner) => inner,
         }
