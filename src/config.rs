@@ -2,7 +2,7 @@
 
 use std::{fmt, path::PathBuf};
 
-use crate::extension::ExtensionSpec;
+use crate::{cache::CachePolicy, extension::ExtensionSpec, secret::ObjectStoreSecret};
 
 /// Where a `DuckDB` database is stored.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -46,6 +46,12 @@ pub struct ConnectionOptions {
     pub errors_as_json: bool,
     /// Additional `DuckDB` extensions to install and load after opening.
     pub extensions: Vec<ExtensionSpec>,
+    /// Object store secrets to create on the connection.
+    pub object_store_secrets: Vec<ObjectStoreSecret>,
+    /// Optional `cache_httpfs` policy applied on the connection.
+    ///
+    /// Strictly opt-in: when `None`, `cache_httpfs` is not installed or loaded.
+    pub cache_policy: Option<CachePolicy>,
     /// Additional raw `DuckDB` `Config` key-value pairs applied before opening
     /// (e.g. `storage_compatibility_version`, `extension_directory`).
     pub config_options: Vec<(String, String)>,
@@ -106,6 +112,20 @@ impl ConnectionOptions {
     #[must_use]
     pub fn with_extension(mut self, spec: ExtensionSpec) -> Self {
         self.extensions.push(spec);
+        self
+    }
+
+    /// Append an object store secret to create on the connection.
+    #[must_use]
+    pub fn with_object_store_secret(mut self, secret: impl Into<ObjectStoreSecret>) -> Self {
+        self.object_store_secrets.push(secret.into());
+        self
+    }
+
+    /// Configure a `cache_httpfs` policy on the connection.
+    #[must_use]
+    pub fn with_cache_policy(mut self, policy: CachePolicy) -> Self {
+        self.cache_policy = Some(policy);
         self
     }
 
