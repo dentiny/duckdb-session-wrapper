@@ -141,12 +141,14 @@ impl ManagedConnection {
         &self.default_cache_dir
     }
 
-    /// Load `cache_httpfs` and apply `policy` on this connection.
+    /// Apply `policy` for `cache_httpfs` on this connection.
+    ///
+    /// Expects `cache_httpfs` to be installed and loaded beforehand.
     ///
     /// # Errors
     ///
     /// Returns an error if validating `policy`, creating the cache directory,
-    /// loading `cache_httpfs`, or applying the settings fails.
+    /// or applying the settings fails.
     pub fn configure_cache_httpfs(&self, policy: &CachePolicy) -> Result<()> {
         configure_cache_httpfs(&self.connection, policy, &self.default_cache_dir)
     }
