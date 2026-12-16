@@ -3,7 +3,7 @@
 use std::{
     collections::VecDeque,
     ops::{Deref, DerefMut},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 use crate::{
@@ -88,6 +88,26 @@ impl<C> ConnectionPool<C> {
     pub const fn max_idle(&self) -> usize {
         self.max_idle
     }
+
+    fn put_back(&self, connection: C) {
+        if self.max_idle == 0 {
+            return;
+        }
+        let evicted = {
+            let Ok(mut state) = self.connections.lock() else {
+                return;
+            };
+            let evicted = if state.idle.len() == self.max_idle {
+                state.idle.pop_front()
+            } else {
+                None
+            };
+            state.idle.push_back(connection);
+            evicted
+        };
+        // Closing a connection must not block other checkouts behind the pool lock.
+        drop(evicted);
+    }
 }
 
 impl<C: PoolableConnection> ConnectionPool<C> {
@@ -101,18 +121,35 @@ impl<C: PoolableConnection> ConnectionPool<C> {
     /// Returns [`PoolableConnection::pool_poisoned_error`] if the pool mutex is poisoned,
     /// or the error from [`PoolableConnection::try_clone_connection`] if cloning fails.
     pub fn get(&self) -> std::result::Result<PooledConnection<'_, C>, C::Error> {
+        Ok(PooledConnection {
+            pool: self,
+            connection: Some(self.checkout()?),
+        })
+    }
+
+    /// Like [`Self::get`], but the checkout holds an [`Arc`] to the pool instead of a
+    /// borrow, so it can outlive the caller's reference (for example across `await`
+    /// points or after the pool is replaced).
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::get`].
+    pub fn get_owned(self: &Arc<Self>) -> std::result::Result<OwnedPooledConnection<C>, C::Error> {
+        Ok(OwnedPooledConnection {
+            pool: Arc::clone(self),
+            connection: Some(self.checkout()?),
+        })
+    }
+
+    fn checkout(&self) -> std::result::Result<C, C::Error> {
         let mut state = self
             .connections
             .lock()
             .map_err(|_| C::pool_poisoned_error())?;
-        let connection = match state.idle.pop_back() {
-            Some(conn) => conn,
-            None => state.owner.try_clone_connection()?,
-        };
-        Ok(PooledConnection {
-            pool: self,
-            connection: Some(connection),
-        })
+        match state.idle.pop_back() {
+            Some(conn) => Ok(conn),
+            None => state.owner.try_clone_connection(),
+        }
     }
 }
 
@@ -142,26 +179,42 @@ impl<C> DerefMut for PooledConnection<'_, C> {
 
 impl<C> Drop for PooledConnection<'_, C> {
     fn drop(&mut self) {
-        let Some(connection) = self.connection.take() else {
-            return;
-        };
-        if self.pool.max_idle == 0 {
-            return;
+        if let Some(connection) = self.connection.take() {
+            self.pool.put_back(connection);
         }
-        let evicted = {
-            let Ok(mut state) = self.pool.connections.lock() else {
-                return;
-            };
-            let evicted = if state.idle.len() == self.pool.max_idle {
-                state.idle.pop_front()
-            } else {
-                None
-            };
-            state.idle.push_back(connection);
-            evicted
-        };
-        // Closing a connection must not block other checkouts behind the pool lock.
-        drop(evicted);
+    }
+}
+
+/// A checked-out connection that owns an [`Arc`] to its [`ConnectionPool`] and
+/// returns to it on drop.
+pub struct OwnedPooledConnection<C = ManagedConnection> {
+    pool: Arc<ConnectionPool<C>>,
+    connection: Option<C>,
+}
+
+impl<C> Deref for OwnedPooledConnection<C> {
+    type Target = C;
+
+    fn deref(&self) -> &Self::Target {
+        self.connection
+            .as_ref()
+            .expect("pooled connection is present until drop")
+    }
+}
+
+impl<C> DerefMut for OwnedPooledConnection<C> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.connection
+            .as_mut()
+            .expect("pooled connection is present until drop")
+    }
+}
+
+impl<C> Drop for OwnedPooledConnection<C> {
+    fn drop(&mut self) {
+        if let Some(connection) = self.connection.take() {
+            self.pool.put_back(connection);
+        }
     }
 }
 
@@ -197,6 +250,21 @@ mod tests {
             .query_row("SELECT count(*) FROM nums", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn owned_checkout_outlives_pool_handle_and_returns_on_drop() {
+        let owner = ManagedConnection::open_in_memory(&ConnectionOptions::new()).unwrap();
+        owner.execute_batch("CREATE TABLE t (v INT);").unwrap();
+        let pool = Arc::new(ConnectionPool::with_max_idle(owner, 1));
+        let conn = pool.get_owned().unwrap();
+        let weak = Arc::downgrade(&pool);
+        drop(pool);
+        conn.execute_batch("INSERT INTO t VALUES (1);").unwrap();
+        // The checkout keeps the pool alive and returns to it on drop.
+        let pool = weak.upgrade().unwrap();
+        drop(conn);
+        assert_eq!(pool.connections.lock().unwrap().idle.len(), 1);
     }
 
     #[test]
