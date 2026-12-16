@@ -7,8 +7,12 @@ use crate::{
     cache_httpfs::CachePolicy,
     extension::ExtensionSpec,
     object_fs::{ObjectFsBackend, ObjectStorageMount},
-    secret::ObjectStoreSecret,
+    secret::{ObjectStoreSecret, S3SecretConfig},
 };
+
+/// Community extensions an S3-backed `duckdb_object_storage` mount needs:
+/// `cache_httpfs` provides the `S3` secret type, `duckdb_object_storage` the filesystem.
+const S3_OBJECT_STORAGE_EXTENSIONS: [&str; 2] = ["cache_httpfs", "duckdb_object_storage"];
 
 /// Where a `DuckDB` database is stored.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -167,6 +171,28 @@ impl ConnectionOptions {
         self
     }
 
+    /// Attach an S3-backed `duckdb_object_storage` `mount` together with everything it
+    /// needs: `secret` is scoped to the mount's `s3://bucket/root` (unless it already
+    /// has a scope) and the `cache_httpfs` and `duckdb_object_storage` extensions are
+    /// registered unless already present.
+    #[must_use]
+    pub fn with_s3_object_storage(
+        mut self,
+        mount: ObjectStorageMount,
+        mut secret: S3SecretConfig,
+    ) -> Self {
+        if secret.scope.is_none() {
+            secret.scope = mount.s3_scope();
+        }
+        for name in S3_OBJECT_STORAGE_EXTENSIONS {
+            if !self.extensions.iter().any(|spec| spec.name == name) {
+                self.extensions.push(ExtensionSpec::community(name));
+            }
+        }
+        self.with_object_store_secret(secret)
+            .with_object_storage_mount(mount)
+    }
+
     /// Attach an external local or remote `DuckDB` database after `init_sql` runs.
     #[must_use]
     pub fn with_remote_attach(mut self, config: RemoteAttachConfig) -> Self {
@@ -195,5 +221,48 @@ impl ConnectionOptions {
     pub fn session_init_sql(mut self, sql: impl Into<String>) -> Self {
         self.session_init_sql = Some(sql.into());
         self
+    }
+}
+
+#[cfg(all(test, feature = "bundled"))]
+mod tests {
+    use super::*;
+    use crate::secret::S3Credentials;
+
+    fn s3_mount() -> ObjectStorageMount {
+        ObjectStorageMount::new(
+            "metadata.duckdb",
+            ObjectFsBackend::S3 {
+                bucket: "infra".to_owned(),
+                root: "duckdb/stats".to_owned(),
+            },
+        )
+    }
+
+    #[test]
+    fn s3_object_storage_scopes_secret_and_registers_extensions_once() {
+        let options = ConnectionOptions::new()
+            .with_extension(ExtensionSpec::community("cache_httpfs").force_install(false))
+            .with_s3_object_storage(
+                s3_mount(),
+                S3SecretConfig::new("objfs", "us-ashburn-1")
+                    .with_credentials(S3Credentials::aws_env()),
+            );
+
+        let names: Vec<_> = options.extensions.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["cache_httpfs", "duckdb_object_storage"]);
+        assert_eq!(options.object_storage, Some(s3_mount()));
+        let ObjectStoreSecret::S3(secret) = &options.object_store_secrets[0];
+        assert_eq!(secret.scope.as_deref(), Some("s3://infra/duckdb/stats"));
+    }
+
+    #[test]
+    fn s3_object_storage_keeps_explicit_secret_scope() {
+        let options = ConnectionOptions::new().with_s3_object_storage(
+            s3_mount(),
+            S3SecretConfig::new("objfs", "us-ashburn-1").with_scope("s3://infra"),
+        );
+        let ObjectStoreSecret::S3(secret) = &options.object_store_secrets[0];
+        assert_eq!(secret.scope.as_deref(), Some("s3://infra"));
     }
 }
