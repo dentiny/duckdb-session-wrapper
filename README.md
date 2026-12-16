@@ -9,6 +9,7 @@ A thin, general-purpose Rust session wrapper around [`duckdb`](https://crates.io
 - **Managed connection lifecycle (`ManagedConnection`)**: Open `InMemory`, `Local`, or disposable `Temporary` databases with automatic temporary spill directory management and cleanup when the last clone drops.
 - **Session-preserving cloning (`try_clone`)**: Preserves DuckDB's `search_path` (which DuckDB resets on clone), re-applies session-level settings such as `errors_as_json`, replays `session_init_sql`, and shares ownership of temporary scratch storage.
 - **Bounded connection pooling (`ConnectionPool`)**: Reuses cloned connections and their prepared-statement caches against a single shared DuckDB instance, with configurable `max_idle` (default `16`), lock-free query execution, and a `PoolableConnection` trait for custom wrapper types.
+- **Refreshing read-only snapshots (`SnapshotReader`)**: Opens a database published by another writer (for example a `duckdb_objfs://` snapshot) once, serves pooled read-only connections, and reopens after a configurable interval so readers see new checkpoints without paying extension loading, secret setup, and attach on every request.
 - **Extension management (`ExtensionSpec`)**: Declarative installation and loading for core, community, and custom-repository extensions, supporting `ForceInstall`, `Install`, and `LoadOnly` (for offline/pre-installed environments), plus `is_extension_loaded` and `load_extension_if_needed`.
 - **Object store secrets (`ObjectStoreSecret`, `S3SecretConfig`)**: Typed S3 / S3-compatible `CREATE OR REPLACE [TEMP] SECRET` builder supporting `CredentialChain`, `EnvVars` (`getenv`), and `Static` credentials (redacted in `Debug` output).
 - **Remote & object-storage catalog attachments (`RemoteAttachConfig`, `ObjectStorageMount`)**: Attach external local/HTTP/S3 DuckDB databases or `duckdb_object_storage` (`duckdb_objfs://`, SlateDB-backed local or S3) mounts, with clean teardown via `detach_and_close()`.
@@ -138,6 +139,36 @@ fn main() -> Result<()> {
     let conn = ManagedConnection::open_in_memory(&options)?;
     // Queries run against the attached `obj` catalog by default.
     conn.detach_and_close()?;
+    Ok(())
+}
+```
+
+### Reading a Published Snapshot (`SnapshotReader`)
+
+Keep one read-only instance open and refresh it periodically instead of reopening per request:
+
+```rust
+use std::{path::PathBuf, time::Duration};
+
+use duckdb_session_wrapper::{
+    ConnectionOptions, DatabaseTarget, ObjectFsBackend, Result, SnapshotReader,
+};
+
+fn main() -> Result<()> {
+    let options = ConnectionOptions::new().with_object_storage(
+        "metadata.duckdb",
+        ObjectFsBackend::Local {
+            root: PathBuf::from("/tmp/my-objfs"),
+        },
+    );
+    let reader =
+        SnapshotReader::new(DatabaseTarget::InMemory, options, Duration::from_secs(300));
+
+    // The first call opens the database; later calls reuse pooled connections until
+    // the refresh interval elapses, then the next call reopens to pick up new checkpoints.
+    let conn = reader.get()?;
+    let rows: i64 = conn.query_row("SELECT count(*) FROM dir_metadata", [], |row| row.get(0))?;
+    println!("rows: {rows}");
     Ok(())
 }
 ```

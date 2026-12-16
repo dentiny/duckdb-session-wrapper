@@ -17,6 +17,7 @@ pub mod extension;
 pub mod object_fs;
 pub mod pool;
 pub mod secret;
+pub mod snapshot;
 
 pub use attach::{DEFAULT_REMOTE_ATTACH_ALIAS, RemoteAttachConfig, attach_remote};
 pub use cache_httpfs::{CachePolicy, configure_cache_httpfs};
@@ -36,8 +37,9 @@ pub use object_fs::{
     DEFAULT_ATTACH_ALIAS, ObjectFsBackend, ObjectStorageMount, ObjfsCacheConfig,
     attach_object_storage,
 };
-pub use pool::{ConnectionPool, PoolableConnection, PooledConnection};
+pub use pool::{ConnectionPool, OwnedPooledConnection, PoolableConnection, PooledConnection};
 pub use secret::{
     DuckDbSecret, ObjectStoreSecret, S3Credentials, S3SecretConfig, S3UrlStyle, apply_secret,
 };
+pub use snapshot::SnapshotReader;
 pub use sql::{quote_ident, quote_path, quote_str, sql_literal};
