@@ -12,7 +12,7 @@ A thin, general-purpose Rust session wrapper around [`duckdb`](https://crates.io
 - **Refreshing read-only snapshots (`SnapshotReader`)**: Opens a database published by another writer (for example a `duckdb_objfs://` snapshot) once, serves pooled read-only connections, and reopens after a configurable interval so readers see new checkpoints without paying extension loading, secret setup, and attach on every request.
 - **Extension management (`ExtensionSpec`)**: Declarative installation and loading for core, community, and custom-repository extensions, supporting `ForceInstall`, `Install`, and `LoadOnly` (for offline/pre-installed environments), plus `is_extension_loaded` and `load_extension_if_needed`.
 - **Object store secrets (`ObjectStoreSecret`, `S3SecretConfig`)**: Typed S3 / S3-compatible `CREATE OR REPLACE [TEMP] SECRET` builder supporting `CredentialChain`, `EnvVars` (`getenv`), and `Static` credentials (redacted in `Debug` output).
-- **Remote & object-storage catalog attachments (`RemoteAttachConfig`, `ObjectStorageMount`)**: Attach external local/HTTP/S3 DuckDB databases or `duckdb_object_storage` (`duckdb_objfs://`, SlateDB-backed local or S3) mounts, with clean teardown via `detach_and_close()`. `with_s3_object_storage` wires an S3 mount in one call: it scopes the secret to the mount's bucket/root and registers the required extensions.
+- **Catalog attachments (`AttachConfig`, `ObjectStorageMount`)**: Attach any number of databases `ATTACH` accepts (local, HTTP, or S3 DuckDB files, or other storage `TYPE`s, with access mode and arbitrary options), or `duckdb_object_storage` (`duckdb_objfs://`, SlateDB-backed local or S3) mounts, with clean teardown via `detach_and_close()`. `with_s3_object_storage` wires an S3 mount in one call: it scopes the secret to the mount's bucket/root and registers the required extensions.
 - **`cache_httpfs` configuration (`CachePolicy`)**: Opt-in `InMemory` or `OnDisk` block caching for remote HTTP and object-storage reads with validation and managed default cache directories.
 - **Structured, credential-safe errors (`Error`, `ErrorStruct`, `ErrorStatus`)**: `Clone`-able errors capturing caller locations, `Temporary`/`Permanent` retryability status, and source downcasting (`as_duckdb_error`, `as_io_error`), while omitting raw SQL on init/secret/attach failures so credentials do not leak into logs.
 - **Safe & host-friendly**: `#![forbid(unsafe_code)]`, SQL quoting helpers (`quote_ident`, `quote_str`, `quote_path`, `sql_literal`), and no `duckdb/bundled` feature enabled by default.
@@ -87,13 +87,13 @@ fn main() -> Result<()> {
 }
 ```
 
-### Extensions, S3 Secrets, `cache_httpfs`, and Remote Attach
+### Extensions, S3 Secrets, `cache_httpfs`, and Attach
 
 Configure extensions, object-store credentials, block caching, and external catalog attachments declaratively through `ConnectionOptions`:
 
 ```rust
 use duckdb_session_wrapper::{
-    CachePolicy, ConnectionOptions, ExtensionSpec, ManagedConnection, RemoteAttachConfig, Result,
+    AttachConfig, CachePolicy, ConnectionOptions, ExtensionSpec, ManagedConnection, Result,
     S3Credentials, S3SecretConfig,
 };
 
@@ -107,8 +107,10 @@ fn main() -> Result<()> {
         .with_extension(ExtensionSpec::community("cache_httpfs"))
         .with_cache_policy(CachePolicy::on_disk())
         .with_object_store_secret(s3_secret)
-        .with_remote_attach(
-            RemoteAttachConfig::new("s3://my-bucket/warehouse.duckdb").with_alias("warehouse"),
+        .with_attachment(
+            AttachConfig::new("s3://my-bucket/warehouse.duckdb", "warehouse")
+                .read_only(true)
+                .use_catalog(true),
         );
 
     let conn = ManagedConnection::open_temporary(&options)?;
@@ -121,6 +123,28 @@ fn main() -> Result<()> {
 }
 ```
 
+### Attaching Multiple Databases
+
+`AttachConfig` maps onto `ATTACH '<location>' AS <alias> (...)`: an optional `READ_ONLY` / `READ_WRITE` mode (unset follows `DuckDB`'s default), an optional storage `TYPE`, and any other `KEY 'value'` options. Attach any number of databases at open time with `with_attachment`, or later with `ManagedConnection::attach`; `detach` releases one early, and `detach_and_close` releases the rest:
+
+```rust
+use duckdb_session_wrapper::{AttachConfig, ConnectionOptions, ManagedConnection, Result};
+
+fn main() -> Result<()> {
+    let options = ConnectionOptions::new()
+        .with_attachment(AttachConfig::new("/tmp/stage.duckdb", "stage").read_only(true))
+        .with_attachment(AttachConfig::new("/tmp/out.duckdb", "out"));
+
+    let mut conn = ManagedConnection::open_in_memory(&options)?;
+    conn.execute_batch("CREATE TABLE out.rows AS SELECT * FROM stage.rows;")?;
+    // Release the file so another connection can open it.
+    conn.detach("out")?;
+
+    conn.attach(&AttachConfig::new("app.db", "app").db_type("sqlite"))?;
+    conn.detach_and_close()?;
+    Ok(())
+}
+```
 ### Attaching a `duckdb_object_storage` (`duckdb_objfs://`) Database
 
 ```rust
@@ -167,6 +191,25 @@ fn main() -> Result<()> {
     conn.detach_and_close()?;
     Ok(())
 }
+```
+
+### Read-only Access
+
+Each database in a session has its own access mode:
+
+- `access_mode(AccessMode::ReadOnly)` opens the primary database read-only. Only local databases accept it; in-memory and temporary databases are created on open, so `open_in_memory` and `open_temporary` reject it.
+- `mount_read_only(true)` attaches the `duckdb_object_storage` mount read-only.
+- `AttachConfig::read_only` sets the mode of each extra attachment.
+
+To read a published snapshot while writing results to a local file, open the primary in memory, mount the snapshot read-only, and attach the output file read-write:
+
+```rust
+use duckdb_session_wrapper::{AttachConfig, ConnectionOptions, ObjectFsBackend};
+
+let options = ConnectionOptions::new()
+    .with_object_storage("metadata.duckdb", ObjectFsBackend::Local { root: "/tmp/my-objfs".into() })
+    .mount_read_only(true)
+    .with_attachment(AttachConfig::new("/tmp/out.duckdb", "out").read_only(false));
 ```
 
 ### Reading a Published Snapshot (`SnapshotReader`)

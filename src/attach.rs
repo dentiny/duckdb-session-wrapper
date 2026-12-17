@@ -1,7 +1,7 @@
-//! Remote or external `DuckDB` database `ATTACH` configuration.
+//! `DuckDB` database `ATTACH` configuration.
 
 use duckdb::Connection;
-pub use duckdb_util::attach::{DEFAULT_REMOTE_ATTACH_ALIAS, RemoteAttachConfig};
+pub use duckdb_util::attach::AttachConfig;
 
 use crate::error::{Error, Result};
 
@@ -12,7 +12,7 @@ use crate::error::{Error, Result};
 /// Returns [`Error::InvalidConfig`] if the configuration is invalid, or
 /// [`Error::Attach`] if `DuckDB` fails to attach (omitting the SQL text
 /// so signed URLs or credentials cannot leak into error logs).
-pub fn attach_remote(conn: &Connection, config: &RemoteAttachConfig) -> Result<()> {
+pub fn attach_database(conn: &Connection, config: &AttachConfig) -> Result<()> {
     let sql = config.attach_sql()?;
     conn.execute_batch(&sql).map_err(|_| Error::attach())
 }

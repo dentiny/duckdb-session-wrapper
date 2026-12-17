@@ -3,7 +3,7 @@
 use std::{fmt, path::PathBuf};
 
 use crate::{
-    attach::RemoteAttachConfig,
+    attach::AttachConfig,
     cache_httpfs::CachePolicy,
     extension::ExtensionSpec,
     object_fs::{ObjectFsBackend, ObjectStorageMount},
@@ -36,11 +36,27 @@ impl fmt::Display for DatabaseTarget {
     }
 }
 
+/// Access mode of the database instance a [`crate::ManagedConnection`] opens.
+///
+/// This covers the primary database only. Attached catalogs set their own mode via
+/// [`ConnectionOptions::mount_read_only`] and [`AttachConfig::read_only`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum AccessMode {
+    /// Open the database for reads and writes.
+    #[default]
+    ReadWrite,
+    /// Open the database read-only. Only valid for [`DatabaseTarget::Local`], since
+    /// in-memory and temporary databases are created on open.
+    ReadOnly,
+}
+
 /// Options applied when opening a [`crate::ManagedConnection`].
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ConnectionOptions {
-    /// Open a local database in read-only mode (ignored for in-memory and temporary databases).
-    pub read_only: bool,
+    /// Access mode of the primary database.
+    pub access_mode: AccessMode,
+    /// Attach [`Self::object_storage`] in `READ_ONLY` mode.
+    pub mount_read_only: bool,
     /// `DuckDB` `max_memory` setting (e.g. `"512MB"`, `"4GB"`).
     pub memory_limit: Option<String>,
     /// `DuckDB` `threads` setting.
@@ -65,8 +81,8 @@ pub struct ConnectionOptions {
     pub cache_policy: Option<CachePolicy>,
     /// Optional `duckdb_object_storage` database attached after opening.
     pub object_storage: Option<ObjectStorageMount>,
-    /// Optional external/remote database attached via `ATTACH` after `init_sql`.
-    pub remote_attach: Option<RemoteAttachConfig>,
+    /// Databases attached in order after `init_sql` and `object_storage`.
+    pub attachments: Vec<AttachConfig>,
     /// Additional raw `DuckDB` `Config` key-value pairs applied before opening
     /// (e.g. `storage_compatibility_version`, `extension_directory`).
     pub config_options: Vec<(String, String)>,
@@ -89,10 +105,17 @@ impl ConnectionOptions {
         Self::default()
     }
 
-    /// Set read-only mode (applies to [`DatabaseTarget::Local`]).
+    /// Set the access mode of the primary database.
     #[must_use]
-    pub const fn read_only(mut self, read_only: bool) -> Self {
-        self.read_only = read_only;
+    pub const fn access_mode(mut self, access_mode: AccessMode) -> Self {
+        self.access_mode = access_mode;
+        self
+    }
+
+    /// Attach the `duckdb_object_storage` mount in `READ_ONLY` mode.
+    #[must_use]
+    pub const fn mount_read_only(mut self, read_only: bool) -> Self {
+        self.mount_read_only = read_only;
         self
     }
 
@@ -193,10 +216,10 @@ impl ConnectionOptions {
             .with_object_storage_mount(mount)
     }
 
-    /// Attach an external local or remote `DuckDB` database after `init_sql` runs.
+    /// Append a database to `ATTACH` after opening; may be called repeatedly.
     #[must_use]
-    pub fn with_remote_attach(mut self, config: RemoteAttachConfig) -> Self {
-        self.remote_attach = Some(config);
+    pub fn with_attachment(mut self, config: impl Into<AttachConfig>) -> Self {
+        self.attachments.push(config.into());
         self
     }
 
