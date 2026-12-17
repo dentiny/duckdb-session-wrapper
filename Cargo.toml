@@ -1,6 +1,6 @@
 [package]
 name = "duckdb-session-wrapper"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/dentiny/duckdb-session-wrapper"
@@ -22,5 +22,5 @@ pedantic = "warn"
 [dependencies]
 # Keep DuckDB on the 1.5 / Arrow 58 binding line used by downstream consumers.
 duckdb = { version = "~1.10506.1", default-features = false }
-duckdb-util = "0.1"
+duckdb-util = "0.1.2"
 tempfile = "3"

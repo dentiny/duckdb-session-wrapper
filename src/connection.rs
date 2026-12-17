@@ -6,12 +6,12 @@ use std::{
     sync::Arc,
 };
 
-use duckdb::{AccessMode, Config, Connection};
+use duckdb::{Config, Connection};
 
 use crate::{
-    attach::{RemoteAttachConfig, attach_remote},
+    attach::{AttachConfig, attach_database},
     cache_httpfs::{CachePolicy, configure_cache_httpfs},
-    config::{ConnectionOptions, DatabaseTarget},
+    config::{AccessMode, ConnectionOptions, DatabaseTarget},
     error::{Error, Result},
     extension::load_extension,
     object_fs::{ObjectStorageMount, attach_object_storage},
@@ -55,7 +55,8 @@ impl ManagedConnection {
     ///
     /// Returns an error if opening the database or running post-open setup fails.
     pub fn open_in_memory(options: &ConnectionOptions) -> Result<Self> {
-        let prepared = build_duckdb_config(options, false)?;
+        require_read_write(options, "in-memory")?;
+        let prepared = build_duckdb_config(options)?;
         let connection = Connection::open_in_memory_with_flags(prepared.config)?;
         let primary_catalog = query_current_database(&connection)?;
         let default_cache_dir = prepared.scratch_root.join("cache");
@@ -80,7 +81,7 @@ impl ManagedConnection {
     ///
     /// Returns an error if opening the database or running post-open setup fails.
     pub fn open_local(path: impl AsRef<Path>, options: &ConnectionOptions) -> Result<Self> {
-        let prepared = build_duckdb_config(options, options.read_only)?;
+        let prepared = build_duckdb_config(options)?;
         let connection = Connection::open_with_flags(path, prepared.config)?;
         let primary_catalog = query_current_database(&connection)?;
         let default_cache_dir = prepared.scratch_root.join("cache");
@@ -108,13 +109,14 @@ impl ManagedConnection {
     ///
     /// Returns an error if creating the temporary directory or opening `DuckDB` fails.
     pub fn open_temporary(options: &ConnectionOptions) -> Result<Self> {
+        require_read_write(options, "temporary")?;
         let scratch = Arc::new(tempfile::tempdir()?);
         let mut opts = options.clone();
         let has_custom_temp_dir = opts.temp_directory.is_some();
         if !has_custom_temp_dir {
             opts.temp_directory = Some(scratch.path().join("spill"));
         }
-        let prepared = build_duckdb_config(&opts, false)?;
+        let prepared = build_duckdb_config(&opts)?;
         let db_path = scratch.path().join("temporary.duckdb");
         let connection = Connection::open_with_flags(db_path, prepared.config)?;
         let primary_catalog = query_current_database(&connection)?;
@@ -185,16 +187,33 @@ impl ManagedConnection {
         Ok(())
     }
 
-    /// Attach an external local or remote `DuckDB` catalog on this connection.
+    /// `ATTACH` a database described by `config` on this connection.
     ///
     /// The alias is recorded so [`Self::detach_and_close`] cleanly detaches it.
     ///
     /// # Errors
     ///
     /// Returns an error if `config` is invalid or `DuckDB` fails to attach.
-    pub fn attach_remote(&mut self, config: &RemoteAttachConfig) -> Result<()> {
-        attach_remote(&self.connection, config)?;
+    pub fn attach(&mut self, config: &AttachConfig) -> Result<()> {
+        attach_database(&self.connection, config)?;
         self.attached_aliases.push(config.alias.clone());
+        Ok(())
+    }
+
+    /// `DETACH` the catalog `alias`, switching back to the primary catalog first
+    /// if `alias` is the current one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if switching catalogs or detaching fails.
+    pub fn detach(&mut self, alias: &str) -> Result<()> {
+        if query_current_database(&self.connection)? == alias {
+            self.connection
+                .execute_batch(&format!("USE {};", quote_ident(&self.primary_catalog)))?;
+        }
+        self.connection
+            .execute_batch(&format!("DETACH {};", quote_ident(alias)))?;
+        self.attached_aliases.retain(|attached| attached != alias);
         Ok(())
     }
 
@@ -282,17 +301,26 @@ struct PreparedConfig {
     scratch_root: PathBuf,
 }
 
-fn build_duckdb_config(options: &ConnectionOptions, read_only: bool) -> Result<PreparedConfig> {
+fn require_read_write(options: &ConnectionOptions, kind: &str) -> Result<()> {
+    if options.access_mode == AccessMode::ReadOnly {
+        return Err(Error::invalid_config(format!(
+            "a {kind} database cannot be opened with read-only access mode"
+        )));
+    }
+    Ok(())
+}
+
+fn build_duckdb_config(options: &ConnectionOptions) -> Result<PreparedConfig> {
     let mut config = Config::default();
 
-    if let Some(limit) = &options.memory_limit {
+    if let Some(limit) = &options.resource_limits.memory_limit {
         config = config.max_memory(limit)?;
     }
-    if let Some(threads) = options.threads {
+    if let Some(threads) = options.resource_limits.threads {
         config = config.threads(threads)?;
     }
-    if read_only {
-        config = config.access_mode(AccessMode::ReadOnly)?;
+    if options.access_mode == AccessMode::ReadOnly {
+        config = config.access_mode(duckdb::AccessMode::ReadOnly)?;
     }
     if let Some(enable) = options.enable_external_file_cache {
         config = config.with("enable_external_file_cache", enable.to_string())?;
@@ -376,11 +404,11 @@ fn query_current_database(conn: &Connection) -> Result<String> {
 fn apply_attachments(conn: &Connection, options: &ConnectionOptions) -> Result<Vec<String>> {
     let mut aliases = Vec::new();
     if let Some(mount) = &options.object_storage {
-        attach_object_storage(conn, mount, options.read_only)?;
+        attach_object_storage(conn, mount, options.mount_read_only)?;
         aliases.push(mount.attach_alias.clone());
     }
-    if let Some(cfg) = &options.remote_attach {
-        attach_remote(conn, cfg)?;
+    for cfg in &options.attachments {
+        attach_database(conn, cfg)?;
         aliases.push(cfg.alias.clone());
     }
     Ok(aliases)
@@ -389,6 +417,7 @@ fn apply_attachments(conn: &Connection, options: &ConnectionOptions) -> Result<V
 #[cfg(all(test, feature = "bundled"))]
 mod tests {
     use super::*;
+    use crate::config::ResourceLimits;
 
     #[test]
     fn open_in_memory_and_clone_preserve_session_state() {
@@ -428,6 +457,26 @@ mod tests {
     }
 
     #[test]
+    fn resource_limits_reach_duckdb() {
+        let limits = ResourceLimits::new().memory_limit("256MB").threads(3);
+        let options = ConnectionOptions::new().resource_limits(limits.clone());
+        assert_eq!(
+            options,
+            ConnectionOptions::new().memory_limit("256MB").threads(3)
+        );
+
+        let conn = ManagedConnection::open(&DatabaseTarget::InMemory, &options).unwrap();
+        let threads: i64 = conn
+            .query_row("SELECT current_setting('threads')", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(threads, 3);
+        let max_memory: String = conn
+            .query_row("SELECT current_setting('max_memory')", [], |r| r.get(0))
+            .unwrap();
+        assert!(max_memory.contains("MiB"), "{max_memory}");
+    }
+
+    #[test]
     fn open_temporary_retains_scratch_until_last_clone_drops() {
         let conn = ManagedConnection::open_temporary(&ConnectionOptions::new()).unwrap();
         let scratch = conn.scratch_dir().unwrap().to_path_buf();
@@ -453,11 +502,13 @@ mod tests {
             seed.close().unwrap();
         }
 
-        let attach_cfg = RemoteAttachConfig::new(attached_path.to_string_lossy().as_ref());
+        let attach_cfg = AttachConfig::new(attached_path.to_string_lossy(), "attached")
+            .read_only(true)
+            .use_catalog(true);
 
         // 1. InMemory primary catalog
         let mem = ManagedConnection::open_in_memory(
-            &ConnectionOptions::new().with_remote_attach(attach_cfg.clone()),
+            &ConnectionOptions::new().with_attachment(attach_cfg.clone()),
         )
         .unwrap();
         let v: i32 = mem.query_row("SELECT v FROM t", [], |r| r.get(0)).unwrap();
@@ -473,7 +524,7 @@ mod tests {
         let local_path = dir.path().join("primary_local.duckdb");
         let local = ManagedConnection::open_local(
             &local_path,
-            &ConnectionOptions::new().with_remote_attach(attach_cfg.clone()),
+            &ConnectionOptions::new().with_attachment(attach_cfg.clone()),
         )
         .unwrap();
         let v: i32 = local
@@ -484,11 +535,114 @@ mod tests {
 
         // 3. Temporary primary catalog (named `temporary`, not `memory`)
         let temp = ManagedConnection::open_temporary(
-            &ConnectionOptions::new().with_remote_attach(attach_cfg),
+            &ConnectionOptions::new().with_attachment(attach_cfg),
         )
         .unwrap();
         let v: i32 = temp.query_row("SELECT v FROM t", [], |r| r.get(0)).unwrap();
         assert_eq!(v, 7);
         temp.detach_and_close().unwrap();
+    }
+
+    #[test]
+    fn attaches_multiple_databases_and_detaches_individually() {
+        let dir = tempfile::tempdir().unwrap();
+        let source_path = dir.path().join("source.duckdb");
+        let target_path = dir.path().join("target.duckdb");
+        {
+            let seed =
+                ManagedConnection::open_local(&source_path, &ConnectionOptions::new()).unwrap();
+            seed.execute_batch("CREATE TABLE t (v INT); INSERT INTO t VALUES (1), (2);")
+                .unwrap();
+            seed.close().unwrap();
+        }
+
+        let source = AttachConfig::new(source_path.to_string_lossy(), "src").read_only(true);
+        let mut conn = ManagedConnection::open_in_memory(
+            &ConnectionOptions::new()
+                .with_attachment(source)
+                .with_attachment(AttachConfig::new(target_path.to_string_lossy(), "dst")),
+        )
+        .unwrap();
+        assert!(conn.execute_batch("INSERT INTO src.t VALUES (3);").is_err());
+        conn.execute_batch("CREATE TABLE dst.t AS SELECT v * 10 AS v FROM src.t;")
+            .unwrap();
+        conn.detach("dst").unwrap();
+        assert!(conn.execute_batch("SELECT * FROM dst.t;").is_err());
+
+        let scratch = AttachConfig::new(
+            dir.path().join("scratch.duckdb").to_string_lossy(),
+            "scratch",
+        )
+        .use_catalog(true);
+        conn.attach(&scratch).unwrap();
+        conn.execute_batch("CREATE TABLE s (v INT);").unwrap();
+        conn.detach("scratch").unwrap();
+        let current: String = conn
+            .query_row("SELECT current_database()", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(current, "memory");
+        conn.detach_and_close().unwrap();
+
+        let target = ManagedConnection::open_local(
+            &target_path,
+            &ConnectionOptions::new().access_mode(AccessMode::ReadOnly),
+        )
+        .unwrap();
+        let sum: i64 = target
+            .query_row("SELECT sum(v) FROM t", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(sum, 30);
+    }
+
+    #[test]
+    fn read_only_access_mode_is_local_only_and_leaves_attachments_writable() {
+        let read_only = ConnectionOptions::new().access_mode(AccessMode::ReadOnly);
+        assert!(matches!(
+            ManagedConnection::open_in_memory(&read_only),
+            Err(Error::InvalidConfig(_))
+        ));
+        assert!(matches!(
+            ManagedConnection::open_temporary(&read_only),
+            Err(Error::InvalidConfig(_))
+        ));
+
+        let dir = tempfile::tempdir().unwrap();
+        let primary_path = dir.path().join("primary.duckdb");
+        ManagedConnection::open_local(&primary_path, &ConnectionOptions::new())
+            .unwrap()
+            .close()
+            .unwrap();
+        let out = AttachConfig::new(dir.path().join("out.duckdb").to_string_lossy(), "out")
+            .read_only(false);
+        let conn =
+            ManagedConnection::open_local(&primary_path, &read_only.with_attachment(out)).unwrap();
+        assert!(conn.execute_batch("CREATE TABLE t (v INT);").is_err());
+        conn.execute_batch("CREATE TABLE out.t AS SELECT 1 AS v;")
+            .unwrap();
+        conn.detach_and_close().unwrap();
+    }
+
+    #[test]
+    fn attachment_options_reach_duckdb() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("typed.duckdb");
+        let conn = ManagedConnection::open_in_memory(
+            &ConnectionOptions::new().with_attachment(
+                AttachConfig::new(path.to_string_lossy(), "typed")
+                    .read_only(false)
+                    .db_type("duckdb")
+                    .option("BLOCK_SIZE", "16384"),
+            ),
+        )
+        .unwrap();
+        let block_size: i64 = conn
+            .query_row(
+                "SELECT block_size FROM pragma_database_size() WHERE database_name = 'typed'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(block_size, 16384);
+        conn.detach_and_close().unwrap();
     }
 }

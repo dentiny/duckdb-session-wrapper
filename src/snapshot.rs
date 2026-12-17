@@ -6,7 +6,7 @@ use std::{
 };
 
 use crate::{
-    config::{ConnectionOptions, DatabaseTarget},
+    config::{AccessMode, ConnectionOptions, DatabaseTarget},
     connection::ManagedConnection,
     error::{Error, Result},
     pool::{ConnectionPool, OwnedPooledConnection},
@@ -50,7 +50,8 @@ struct Generation {
 }
 
 impl SnapshotReader {
-    /// Create a reader for `target`, forcing `options` to read-only.
+    /// Create a reader for `target`, forcing the object storage mount and a local
+    /// `target` to read-only.
     ///
     /// The database is opened on the first [`Self::get`].
     #[must_use]
@@ -59,9 +60,13 @@ impl SnapshotReader {
         options: ConnectionOptions,
         refresh_interval: Duration,
     ) -> Self {
+        let mut options = options.mount_read_only(true);
+        if matches!(target, DatabaseTarget::Local(_)) {
+            options = options.access_mode(AccessMode::ReadOnly);
+        }
         Self {
             target,
-            options: options.read_only(true),
+            options,
             refresh_interval,
             max_idle: DEFAULT_MAX_IDLE,
             state: Mutex::new(State::default()),
