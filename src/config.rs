@@ -50,6 +50,41 @@ pub enum AccessMode {
     ReadOnly,
 }
 
+/// Memory and thread budget of a `DuckDB` instance. Unset fields keep `DuckDB`'s
+/// defaults.
+///
+/// Kept apart from the rest of [`ConnectionOptions`] so applications can expose it
+/// as user configuration and apply it to every connection they open.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ResourceLimits {
+    /// `DuckDB` `max_memory` setting (e.g. `"512MB"`, `"4GB"`).
+    pub memory_limit: Option<String>,
+    /// `DuckDB` `threads` setting.
+    pub threads: Option<i64>,
+}
+
+impl ResourceLimits {
+    /// Create limits that keep `DuckDB`'s defaults.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set `DuckDB` `max_memory` (e.g. `"512MB"`, `"4GB"`).
+    #[must_use]
+    pub fn memory_limit(mut self, limit: impl Into<String>) -> Self {
+        self.memory_limit = Some(limit.into());
+        self
+    }
+
+    /// Set `DuckDB` worker thread count.
+    #[must_use]
+    pub const fn threads(mut self, threads: i64) -> Self {
+        self.threads = Some(threads);
+        self
+    }
+}
+
 /// Options applied when opening a [`crate::ManagedConnection`].
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ConnectionOptions {
@@ -57,10 +92,8 @@ pub struct ConnectionOptions {
     pub access_mode: AccessMode,
     /// Attach [`Self::object_storage`] in `READ_ONLY` mode.
     pub mount_read_only: bool,
-    /// `DuckDB` `max_memory` setting (e.g. `"512MB"`, `"4GB"`).
-    pub memory_limit: Option<String>,
-    /// `DuckDB` `threads` setting.
-    pub threads: Option<i64>,
+    /// `DuckDB` memory and thread budget.
+    pub resource_limits: ResourceLimits,
     /// Explicit spill directory. When `None`, [`crate::ManagedConnection`] creates
     /// and retains a private temporary directory for the lifetime of the connection
     /// and its clones.
@@ -119,17 +152,24 @@ impl ConnectionOptions {
         self
     }
 
+    /// Replace the memory and thread budget.
+    #[must_use]
+    pub fn resource_limits(mut self, limits: ResourceLimits) -> Self {
+        self.resource_limits = limits;
+        self
+    }
+
     /// Set `DuckDB` `max_memory` (e.g. `"512MB"`, `"4GB"`).
     #[must_use]
     pub fn memory_limit(mut self, limit: impl Into<String>) -> Self {
-        self.memory_limit = Some(limit.into());
+        self.resource_limits.memory_limit = Some(limit.into());
         self
     }
 
     /// Set `DuckDB` worker thread count.
     #[must_use]
     pub const fn threads(mut self, threads: i64) -> Self {
-        self.threads = Some(threads);
+        self.resource_limits.threads = Some(threads);
         self
     }
 

@@ -313,10 +313,10 @@ fn require_read_write(options: &ConnectionOptions, kind: &str) -> Result<()> {
 fn build_duckdb_config(options: &ConnectionOptions) -> Result<PreparedConfig> {
     let mut config = Config::default();
 
-    if let Some(limit) = &options.memory_limit {
+    if let Some(limit) = &options.resource_limits.memory_limit {
         config = config.max_memory(limit)?;
     }
-    if let Some(threads) = options.threads {
+    if let Some(threads) = options.resource_limits.threads {
         config = config.threads(threads)?;
     }
     if options.access_mode == AccessMode::ReadOnly {
@@ -417,6 +417,7 @@ fn apply_attachments(conn: &Connection, options: &ConnectionOptions) -> Result<V
 #[cfg(all(test, feature = "bundled"))]
 mod tests {
     use super::*;
+    use crate::config::ResourceLimits;
 
     #[test]
     fn open_in_memory_and_clone_preserve_session_state() {
@@ -453,6 +454,26 @@ mod tests {
             .query_row("SELECT current_setting('errors_as_json')", [], |r| r.get(0))
             .unwrap();
         assert!(json_err);
+    }
+
+    #[test]
+    fn resource_limits_reach_duckdb() {
+        let limits = ResourceLimits::new().memory_limit("256MB").threads(3);
+        let options = ConnectionOptions::new().resource_limits(limits.clone());
+        assert_eq!(
+            options,
+            ConnectionOptions::new().memory_limit("256MB").threads(3)
+        );
+
+        let conn = ManagedConnection::open(&DatabaseTarget::InMemory, &options).unwrap();
+        let threads: i64 = conn
+            .query_row("SELECT current_setting('threads')", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(threads, 3);
+        let max_memory: String = conn
+            .query_row("SELECT current_setting('max_memory')", [], |r| r.get(0))
+            .unwrap();
+        assert!(max_memory.contains("MiB"), "{max_memory}");
     }
 
     #[test]

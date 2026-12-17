@@ -65,6 +65,21 @@ fn main() -> Result<()> {
 }
 ```
 
+### Resource Limits
+
+`ResourceLimits` groups `max_memory` and `threads` so an application can take them
+as user configuration (with its own defaults) and apply them to every connection it
+opens. Unset fields keep `DuckDB`'s defaults.
+
+```rust
+use duckdb_session_wrapper::{ConnectionOptions, ResourceLimits};
+
+let limits = ResourceLimits::new().memory_limit("4GB").threads(4);
+let options = ConnectionOptions::new()
+    .resource_limits(limits)
+    .mount_read_only(true);
+```
+
 ### Connection Pooling
 
 Share a single DuckDB instance across multiple checked-out connections while bounding idle retention:

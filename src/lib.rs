@@ -21,7 +21,7 @@ pub mod snapshot;
 
 pub use attach::{AttachConfig, attach_database};
 pub use cache_httpfs::{CachePolicy, configure_cache_httpfs};
-pub use config::{AccessMode, ConnectionOptions, DatabaseTarget};
+pub use config::{AccessMode, ConnectionOptions, DatabaseTarget, ResourceLimits};
 pub use connection::ManagedConnection;
 pub use duckdb;
 pub use duckdb_util;
