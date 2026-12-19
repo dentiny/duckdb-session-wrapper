@@ -30,10 +30,11 @@ duckdb-session-wrapper = { git = "https://github.com/dentiny/duckdb-session-wrap
 
 ### Feature Flags
 
-| Feature   | Description |
-| --------- | ----------- |
-| `default` | Intentionally empty. Does **not** enable `duckdb/bundled`, so consumers dynamically linking a prebuilt DuckDB C runtime or running inside an extension host can depend on this crate safely. |
-| `bundled` | Enables `duckdb/bundled` for standalone binaries and tests. |
+| Feature          | Description |
+| ---------------- | ----------- |
+| `default`        | Intentionally empty. Does **not** enable `duckdb/bundled`, so consumers dynamically linking a prebuilt DuckDB C runtime or running inside an extension host can depend on this crate safely. |
+| `bundled`        | Enables `duckdb/bundled` for standalone binaries and tests. |
+| `appender-arrow` | Enables `duckdb/appender-arrow` and exposes `ArrowAppender`, `TableTarget`, `append_record_batch`, and `append_record_batches` for Arrow `RecordBatch` ingestion with explicit flushing. |
 
 ## Example Usage
 
@@ -289,12 +290,35 @@ fn main() -> Result<()> {
 }
 ```
 
+### Appending Arrow `RecordBatch`es (`appender-arrow` feature)
+
+Enable the optional `appender-arrow` feature to ingest Arrow `RecordBatch`es through DuckDB's native Arrow appender with explicit flushing (`duckdb::Appender::drop` silently ignores flush errors):
+
+```rust
+use duckdb_session_wrapper::{
+    ConnectionOptions, ManagedConnection, Result, TableTarget,
+};
+
+fn ingest(conn: &ManagedConnection, batches: Vec<duckdb::arrow::record_batch::RecordBatch>) -> Result<usize> {
+    // One-shot into the default catalog and `main` schema:
+    let rows = conn.append_record_batches("events", batches)?;
+
+    // Or stream into a temp table / custom schema / subset of columns:
+    let mut appender = conn.arrow_appender(
+        TableTarget::new("publish_batch").catalog("temp").schema("main"),
+    )?;
+    // appender.append_batch(batch)?;
+    let _ = appender.finish()?;
+    Ok(rows)
+}
+```
+
 ## Development
 
 Run the test suite with the `bundled` feature enabled:
 
 ```bash
-cargo test --features bundled
+cargo test --features bundled,appender-arrow
 ```
 
 ## License

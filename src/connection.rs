@@ -279,6 +279,56 @@ impl ManagedConnection {
         drop(self.scratch_dir);
         result
     }
+
+    /// Open a streaming Arrow [`ArrowAppender`](crate::appender::ArrowAppender)
+    /// targeting `target`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidConfig`] if `target` is invalid, or
+    /// [`Error::DuckDb`] if opening the appender fails.
+    #[cfg(feature = "appender-arrow")]
+    pub fn arrow_appender<'a>(
+        &self,
+        target: impl Into<crate::appender::TableTarget<'a>>,
+    ) -> Result<crate::appender::ArrowAppender<'_>> {
+        crate::appender::ArrowAppender::new(&self.connection, target)
+    }
+
+    /// Append a single Arrow `RecordBatch` into `target` and flush explicitly,
+    /// returning the number of rows written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidConfig`] if `target` is invalid, or
+    /// [`Error::DuckDb`] if opening the appender, appending the batch, or
+    /// flushing fails.
+    #[cfg(feature = "appender-arrow")]
+    pub fn append_record_batch<'a>(
+        &self,
+        target: impl Into<crate::appender::TableTarget<'a>>,
+        batch: duckdb::arrow::record_batch::RecordBatch,
+    ) -> Result<usize> {
+        crate::appender::append_record_batch(&self.connection, target, batch)
+    }
+
+    /// Append every Arrow `RecordBatch` from `batches` into `target` on a
+    /// single appender and flush explicitly, returning the total number of rows
+    /// written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidConfig`] if `target` is invalid, or
+    /// [`Error::DuckDb`] if opening the appender, appending any batch, or
+    /// flushing fails.
+    #[cfg(feature = "appender-arrow")]
+    pub fn append_record_batches<'a>(
+        &self,
+        target: impl Into<crate::appender::TableTarget<'a>>,
+        batches: impl IntoIterator<Item = duckdb::arrow::record_batch::RecordBatch>,
+    ) -> Result<usize> {
+        crate::appender::append_record_batches(&self.connection, target, batches)
+    }
 }
 
 impl Deref for ManagedConnection {

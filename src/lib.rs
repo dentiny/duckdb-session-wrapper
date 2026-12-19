@@ -6,7 +6,11 @@
 //!   consumers that dynamically link a prebuilt `DuckDB` C runtime or run inside
 //!   an extension host can depend on this crate safely.
 //! - `bundled`: Enables `duckdb/bundled` for standalone binaries and tests.
+//! - `appender-arrow`: Enables `duckdb/appender-arrow` and exposes [`appender`]
+//!   helpers for appending Arrow `RecordBatch`es with explicit flushing.
 
+#[cfg(feature = "appender-arrow")]
+pub mod appender;
 pub mod attach;
 pub mod cache_httpfs;
 pub mod config;
@@ -20,6 +24,8 @@ pub mod pool;
 pub mod secret;
 pub mod snapshot;
 
+#[cfg(feature = "appender-arrow")]
+pub use appender::{ArrowAppender, TableTarget, append_record_batch, append_record_batches};
 pub use attach::{AttachConfig, attach_database};
 pub use cache_httpfs::{CachePolicy, configure_cache_httpfs};
 pub use config::{AccessMode, ConnectionOptions, DatabaseTarget, ResourceLimits};
