@@ -26,13 +26,16 @@ const DEFAULT_MAX_IDLE: usize = 16;
 ///
 /// Only the caller that triggers a refresh waits for the reopen; concurrent callers
 /// keep receiving connections from the previous instance. If a refresh fails, the
-/// previous instance keeps serving and the reopen is retried after another
-/// `refresh_interval`. The first open happens lazily and its error is returned.
+/// previous instance keeps serving, the error goes to the
+/// [refresh error handler](Self::with_refresh_error_handler) if one is set, and
+/// the reopen is retried after another `refresh_interval`. The first open happens
+/// lazily and its error is returned.
 pub struct SnapshotReader {
     target: DatabaseTarget,
     options: ConnectionOptions,
     refresh_interval: Duration,
     max_idle: usize,
+    on_refresh_error: Option<Box<dyn Fn(&Error) + Send + Sync>>,
     state: Mutex<State>,
 }
 
@@ -69,6 +72,7 @@ impl SnapshotReader {
             options,
             refresh_interval,
             max_idle: DEFAULT_MAX_IDLE,
+            on_refresh_error: None,
             state: Mutex::new(State::default()),
         }
     }
@@ -77,6 +81,20 @@ impl SnapshotReader {
     #[must_use]
     pub const fn with_max_idle(mut self, max_idle: usize) -> Self {
         self.max_idle = max_idle;
+        self
+    }
+
+    /// Call `handler` with the error of each failed reopen triggered by
+    /// [`Self::get`], e.g. to log it. [`Self::get`] still succeeds with the
+    /// previous instance, so the error is otherwise dropped. Runs on the thread
+    /// that triggered the reopen, without holding the reader's lock, and must
+    /// not panic: the reader would then never refresh again.
+    #[must_use]
+    pub fn with_refresh_error_handler(
+        mut self,
+        handler: impl Fn(&Error) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_refresh_error = Some(Box::new(handler));
         self
     }
 
@@ -118,6 +136,9 @@ impl SnapshotReader {
         drop(state);
 
         let opened = self.open();
+        if let (Err(e), Some(handler)) = (&opened, &self.on_refresh_error) {
+            handler(e);
+        }
         let mut state = self.lock()?;
         state.refreshing = false;
         let generation = opened.unwrap_or_else(|_| Generation {
@@ -206,5 +227,38 @@ mod tests {
         std::fs::rename(&corrupt, &path).unwrap();
         assert!(reader.refresh().is_err());
         assert_eq!(count(&reader.get().unwrap()), 2);
+    }
+
+    #[test]
+    fn reports_failed_refreshes_triggered_by_get() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("snapshot.duckdb");
+        let writer = ManagedConnection::open_local(&path, &ConnectionOptions::new()).unwrap();
+        writer
+            .execute_batch("CREATE TABLE t (v INT); INSERT INTO t VALUES (1);")
+            .unwrap();
+        writer.close().unwrap();
+        let failures = Arc::new(AtomicUsize::new(0));
+        let reader = SnapshotReader::new(
+            DatabaseTarget::Local(path.clone()),
+            ConnectionOptions::new(),
+            Duration::ZERO,
+        )
+        .with_refresh_error_handler({
+            let failures = Arc::clone(&failures);
+            move |_| {
+                failures.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        assert_eq!(count(&reader.get().unwrap()), 1);
+        assert_eq!(failures.load(Ordering::Relaxed), 0);
+
+        let corrupt = dir.path().join("corrupt.duckdb");
+        std::fs::write(&corrupt, b"not a duckdb file").unwrap();
+        std::fs::rename(&corrupt, &path).unwrap();
+        assert_eq!(count(&reader.get().unwrap()), 1);
+        assert_eq!(failures.load(Ordering::Relaxed), 1);
     }
 }
