@@ -14,6 +14,7 @@ pub mod connection;
 pub mod error;
 pub mod error_struct;
 pub mod extension;
+pub mod migrate;
 pub mod object_fs;
 pub mod pool;
 pub mod secret;
@@ -33,6 +34,7 @@ pub use extension::{
     is_extension_loaded, load_community_extension, load_core_extension, load_extension,
     load_extension_if_needed,
 };
+pub use migrate::migrate;
 pub use object_fs::{
     DEFAULT_ATTACH_ALIAS, ObjectFsBackend, ObjectStorageMount, ObjfsCacheConfig,
     attach_object_storage,
