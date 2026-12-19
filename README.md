@@ -13,7 +13,7 @@ A thin, general-purpose Rust session wrapper around [`duckdb`](https://crates.io
 - **Extension management (`ExtensionSpec`)**: Declarative installation and loading for core, community, and custom-repository extensions, supporting `ForceInstall`, `Install`, and `LoadOnly` (for offline/pre-installed environments), plus `is_extension_loaded` and `load_extension_if_needed`.
 - **Object store secrets (`ObjectStoreSecret`, `S3SecretConfig`)**: Typed S3 / S3-compatible `CREATE OR REPLACE [TEMP] SECRET` builder supporting `CredentialChain`, `EnvVars` (`getenv`), and `Static` credentials (redacted in `Debug` output).
 - **Catalog attachments (`AttachConfig`, `ObjectStorageMount`)**: Attach any number of databases `ATTACH` accepts (local, HTTP, or S3 DuckDB files, or other storage `TYPE`s, with access mode and arbitrary options), or `duckdb_object_storage` (`duckdb_objfs://`, SlateDB-backed local or S3) mounts, with clean teardown via `detach_and_close()`. `with_s3_object_storage` wires an S3 mount in one call: it scopes the secret to the mount's bucket/root and registers the required extensions.
-- **Schema migrations (`migrate`)**: Applies versioned `(version, sql)` migrations newer than the version recorded in a bookkeeping table, all in one transaction, and refuses a database written by a newer schema.
+- **Table migrations (`migrate`)**: Evolves a table through the roll-forward/rollback SQL pairs it has not applied yet, with versions tracked by the [`duck_schema`](https://duckdb.org/community_extensions/extensions/duck_schema) community extension, and refuses a table at a newer version than the code knows.
 - **`cache_httpfs` configuration (`CachePolicy`)**: Opt-in `InMemory` or `OnDisk` block caching for remote HTTP and object-storage reads with validation and managed default cache directories.
 - **Structured, credential-safe errors (`Error`, `ErrorStruct`, `ErrorStatus`)**: `Clone`-able errors capturing caller locations, `Temporary`/`Permanent` retryability status, and source downcasting (`as_duckdb_error`, `as_io_error`), while omitting raw SQL on init/secret/attach failures so credentials do not leak into logs.
 - **Safe & host-friendly**: `#![forbid(unsafe_code)]`, SQL quoting helpers (`quote_ident`, `quote_str`, `quote_path`, `sql_literal`), and no `duckdb/bundled` feature enabled by default.
@@ -260,21 +260,25 @@ fn main() -> Result<()> {
 }
 ```
 
-### Schema Migrations (`migrate`)
+### Table Migrations (`migrate`)
 
-Keep each schema change as a numbered SQL file and apply the ones a database has not seen yet:
+Keep each version of a table as roll-forward and rollback SQL, and apply the ones the table has not seen yet through `duck_schema`:
 
 ```rust
-use duckdb_session_wrapper::{ConnectionOptions, ManagedConnection, Result, migrate};
+use duckdb_session_wrapper::{
+    ConnectionOptions, ExtensionSpec, ManagedConnection, Result, migrate,
+};
 
-const MIGRATIONS: &[(i32, &str)] = &[
-    (1, include_str!("../schema/0001.sql")),
-    (2, include_str!("../schema/0002.sql")),
+const USERS: &[(&str, &str)] = &[
+    ("CREATE TABLE users (id INTEGER, name VARCHAR);", "DROP TABLE users;"),
+    ("ALTER TABLE users ADD COLUMN email VARCHAR;", "ALTER TABLE users DROP COLUMN email;"),
 ];
 
 fn main() -> Result<()> {
-    let mut conn = ManagedConnection::open_local("app.duckdb", &ConnectionOptions::new())?;
-    migrate(&mut conn, "schema_migrations", MIGRATIONS)?;
+    let options =
+        ConnectionOptions::new().with_extension(ExtensionSpec::community("duck_schema"));
+    let conn = ManagedConnection::open_local("app.duckdb", &options)?;
+    migrate(&conn, "users", USERS)?;
     Ok(())
 }
 ```
