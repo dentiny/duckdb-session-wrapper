@@ -11,6 +11,7 @@ description = "A thin, general-purpose session wrapper around duckdb-rs"
 # C runtime or running inside an extension host do not pull in libduckdb-sys.
 default = []
 bundled = ["duckdb/bundled"]
+appender-arrow = ["duckdb/appender-arrow"]
 
 [lints.rust]
 unsafe_code = "forbid"
